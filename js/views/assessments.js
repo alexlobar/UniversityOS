@@ -1,0 +1,280 @@
+/* University OS — evaluaciones: exámenes, parciales, entregas, prácticas…
+   Vinculadas a su asignatura y a los temas que entran. La nota la pone el
+   usuario; la app solo la normaliza para las medias. */
+(function () {
+  'use strict';
+
+  const U = UOS.utils, I = UOS.icons, S = UOS.store, C = UOS.calc, ui = UOS.ui, el = U.el;
+  UOS.feature = UOS.feature || {};
+
+  const viewState = { filter: 'all', showDone: false };
+  const tabState = {};                      // por asignatura: { showDone }
+
+  /* ── Acciones ────────────────────────────────────────────── */
+
+  function openForm(id, defaults) {
+    const a = id ? S.assessment(id) : null;
+    const d = defaults || {};
+    let subjects = S.subjects({ archived: false });
+    if (a && !subjects.some(function (s) { return s.id === a.subjectId; })) subjects = subjects.concat([S.subject(a.subjectId)]);
+    if (d.subjectId && !subjects.some(function (s) { return s.id === d.subjectId; })) {
+      const ds = S.subject(d.subjectId);
+      if (ds) subjects = subjects.concat([ds]);
+    }
+    if (!subjects.length) {
+      ui.toast('Primero crea una asignatura', { action: { label: 'Crear', onClick: function () { UOS.feature.subjects.openForm(); } } });
+      return;
+    }
+    const sid0 = a ? a.subjectId : (d.subjectId || subjects[0].id);
+    const unitOpts = function (sid) { return S.units(sid).map(function (u, i) { return { id: u.id, name: (i + 1) + '. ' + u.title }; }); };
+
+    const values = a ? Object.assign({}, a) : { type: d.type || 'exam', subjectId: sid0, date: d.date || '', maxGrade: 10, status: 'pending', unitIds: [] };
+    const form = ui.form([
+      { name: 'type', label: 'Tipo', type: 'select', options: U.ASSESSMENT_TYPES, width: 'third' },
+      { name: 'subjectId', label: 'Asignatura', type: 'select', options: subjects.map(function (s) { return { id: s.id, name: s.name }; }), width: 'twothird' },
+      { name: 'title', label: 'Título', placeholder: 'Ej. Parcial de los temas 1 a 4 (si lo dejas vacío, se usa el tipo)', maxlength: 200, autofocus: true },
+      { name: 'date', label: 'Fecha', type: 'date', width: 'third', hint: 'Puedes dejarla vacía si aún no se sabe.' },
+      { name: 'time', label: 'Hora', type: 'time', width: 'third' },
+      { name: 'weight', label: 'Peso en la nota (%)', type: 'number', min: 0, max: 100, step: 0.5, width: 'third', inputmode: 'decimal' },
+      { name: 'place', label: 'Lugar o forma de entrega', placeholder: 'Ej. Aula 3.2 · Campus virtual', maxlength: 160 },
+      { name: 'unitIds', label: 'Temas que entran', type: 'checklist', options: unitOpts(sid0),
+        hint: 'Si no marcas ninguno, cuenta todo el temario.', empty: 'Esta asignatura aún no tiene temas: contará todo el temario cuando los añadas.' },
+      { type: 'heading', label: 'Resultado' },
+      { name: 'status', label: 'Estado', type: 'segmented', options: [{ id: 'pending', name: 'Pendiente' }, { id: 'done', name: 'Hecha' }], width: 'third' },
+      { name: 'grade', label: 'Nota obtenida', type: 'number', min: 0, max: 1000, step: 0.01, width: 'third', inputmode: 'decimal',
+        validate: function (v, all) { return v != null && all.maxGrade != null && v > all.maxGrade ? 'No puede ser mayor que la nota máxima.' : ''; } },
+      { name: 'maxGrade', label: 'Sobre', type: 'number', min: 1, max: 1000, step: 0.5, width: 'third', inputmode: 'decimal' },
+      { name: 'notes', label: 'Notas', type: 'textarea', rows: 2, maxlength: 4000, placeholder: 'Qué entra exactamente, material permitido, criterios…' }
+    ], values, {
+      onSubmit: function () { if (save()) m.close(true); },
+      onChange: function (name, v, api) {
+        if (name === 'subjectId') api.setOptions('unitIds', unitOpts(v.subjectId), []);
+        // Poner nota implica que ya está hecha.
+        if (name === 'grade' && v.grade != null && v.status !== 'done') {
+          const on = api.field('status').querySelector('input[value="done"]');
+          if (on) on.checked = true;
+        }
+      }
+    });
+
+    function save() {
+      if (!form.validate()) return false;
+      const v = form.get();
+      if (v.grade != null) v.status = 'done';
+      v.title = v.title || U.nameOf(U.ASSESSMENT_TYPES, v.type);
+      const rec = S.saveAssessment(Object.assign({ id: a ? a.id : null }, v));
+      if (rec) ui.toast(a ? 'Evaluación actualizada' : 'Evaluación añadida', { type: 'success' });
+      return !!rec;
+    }
+
+    const m = ui.modal({
+      title: a ? 'Editar evaluación' : 'Nueva evaluación',
+      body: form.node,
+      beforeClose: UOS.feature.subjects.discardGuard(form),
+      actions: [
+        a ? { label: 'Eliminar', kind: 'danger-ghost', icon: 'trash', onClick: function () { remove(a.id); } } : null,
+        { spacer: true },
+        { label: 'Cancelar', kind: 'ghost' },
+        { label: a ? 'Guardar' : 'Añadir', kind: 'primary', primary: true, onClick: save }
+      ].filter(Boolean)
+    });
+    if (d.focus === 'grade') setTimeout(function () { const g = form.field('grade'); if (g) g.querySelector('input').focus(); }, 60);
+  }
+
+  function toggleDone(a) {
+    const done = a.status !== 'done';
+    S.setAssessmentStatus(a.id, done ? 'done' : 'pending');
+    if (done) {
+      ui.toast('«' + a.title + '» marcada como hecha', {
+        type: 'success',
+        action: a.grade == null ? { label: 'Poner nota', onClick: function () { openForm(a.id, { focus: 'grade' }); } } : null
+      });
+    }
+  }
+
+  function remove(id) {
+    const rec = S.deleteAssessment(id);
+    if (rec) ui.toast('Evaluación eliminada', { action: { label: 'Deshacer', onClick: function () { S.restore('assessments', rec); } } });
+  }
+
+  /* ── Piezas ──────────────────────────────────────────────── */
+
+  function gradeText(a) {
+    return U.fmtNum(a.grade, 2) + (a.maxGrade !== 10 ? '/' + U.fmtNum(a.maxGrade, 1) : '');
+  }
+
+  /** Fila de evaluación. o: { showSubject, compact } */
+  function row(a, o) {
+    o = o || {};
+    const s = S.subject(a.subjectId);
+    const exam = C.isExam(a);
+    const done = a.status === 'done';
+    const days = a.date ? U.daysFromToday(a.date) : null;
+    const late = !done && days != null && days < 0;
+    const cov = exam && !done ? C.coverage(a) : null;
+
+    const meta = [
+      o.showSubject && s ? ui.subjectChip(s) : null,
+      a.time ? el('span', { text: a.time }) : null,
+      a.place && !o.compact ? el('span', { text: a.place }) : null,
+      a.weight != null ? el('span', { text: U.fmtNum(a.weight) + ' % de la nota' }) : null,
+      cov && cov.total ? el('span', { class: 'arow__cov' + (cov.done === cov.total ? ' is-full' : '') },
+        [I.status(cov.done === cov.total ? 'studied' : cov.done ? 'studying' : 'pending', 12),
+          el('span', { text: cov.done + '/' + cov.total + (cov.whole ? ' temas (todo el temario)' : ' temas') + ' estudiados' })]) : null
+    ].filter(Boolean);
+
+    let side;
+    if (done && a.grade != null) side = el('span', { class: 'arow__grade', title: 'Nota obtenida', text: gradeText(a) });
+    else if (done) side = el('span', { class: 'arow__when muted', text: 'Hecha' });
+    else if (days != null) side = el('span', { class: 'arow__when' + (late ? ' is-late' : days <= 3 ? ' is-soon' : ''), text: U.relDay(a.date) });
+    else side = el('span', { class: 'arow__when muted', text: 'Sin fecha' });
+
+    return el('div', { class: 'arow' + (done ? ' is-done' : '') + (late ? ' is-late' : '') + (o.compact ? ' arow--compact' : '') }, [
+      el('button', {
+        type: 'button', class: 'arow__check', role: 'checkbox', 'aria-checked': String(done),
+        'aria-label': (done ? 'Marcar como pendiente: ' : 'Marcar como hecha: ') + a.title,
+        title: done ? 'Hecha · marcar como pendiente' : 'Marcar como hecha',
+        'data-focus-key': 'check-' + a.id,
+        on: { click: function () { toggleDone(a); } }
+      }, I.get('check', 12)),
+      ui.dateBlock(a.date),
+      el('button', { type: 'button', class: 'arow__main', 'data-focus-key': 'assess-' + a.id, on: { click: function () { openForm(a.id); } } }, [
+        el('span', { class: 'arow__title' }, [
+          el('span', { class: 'arow__name', text: a.title }),
+          ui.badge(U.nameOf(U.ASSESSMENT_TYPES, a.type), exam ? 'accent' : 'info')
+        ]),
+        meta.length ? el('span', { class: 'arow__meta' }, meta) : null
+      ]),
+      side
+    ]);
+  }
+
+  function section(title, items, o) {
+    if (!items.length) return null;
+    return el('section', { class: 'card card--list' + (o.tone ? ' card--' + o.tone : '') }, [
+      el('div', { class: 'group-head' }, [
+        o.icon ? I.get(o.icon, 15) : null,
+        el('h3', { text: title }), el('span', { class: 'muted', text: String(items.length) }),
+        o.action || null
+      ]),
+      o.hint ? el('p', { class: 'group-hint', text: o.hint }) : null,
+      el('div', { class: 'rows' }, items.map(function (a) { return row(a, o); }))
+    ]);
+  }
+
+  function monthTitle(k) {
+    const d = U.fromKey(k);
+    const t = U.MONTHS[d.getMonth()];
+    return t.charAt(0).toUpperCase() + t.slice(1) + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : '');
+  }
+
+  /** Secciones: pasadas sin marcar, próximas por mes, sin fecha y hechas (plegadas). */
+  function sections(list, o, state) {
+    const today = U.todayKey();
+    const pending = list.filter(function (a) { return a.status === 'pending'; });
+    const late = pending.filter(function (a) { return a.date && a.date < today; });
+    const next = pending.filter(function (a) { return a.date && a.date >= today; });
+    const undated = pending.filter(function (a) { return !a.date; });
+    const done = list.filter(function (a) { return a.status === 'done'; }).reverse();
+
+    const out = [];
+    out.push(section('Fecha pasada sin marcar', late, Object.assign({}, o, {
+      tone: 'warning', icon: 'alert', hint: '¿Ya las hiciste? Márcalas como hechas y, si quieres, apunta la nota.'
+    })));
+    const months = [];
+    next.forEach(function (a) {
+      const key = a.date.slice(0, 7);
+      let g = months.find(function (x) { return x.key === key; });
+      if (!g) { g = { key: key, title: monthTitle(a.date), items: [] }; months.push(g); }
+      g.items.push(a);
+    });
+    months.forEach(function (g) { out.push(section(g.title, g.items, o)); });
+    out.push(section('Sin fecha', undated, o));
+    if (done.length) {
+      out.push(section('Hechas', state.showDone ? done : [], o) || el('section', { class: 'card card--list' }, [
+        el('div', { class: 'group-head' }, [el('h3', { text: 'Hechas' }), el('span', { class: 'muted', text: String(done.length) })])
+      ]));
+      const last = out[out.length - 1];
+      last.querySelector('.group-head').appendChild(ui.button(state.showDone ? 'Ocultar' : 'Mostrar', {
+        size: 'sm', kind: 'ghost', icon: state.showDone ? 'chevronDown' : 'chevronRight',
+        className: 'group-head__toggle', focusKey: 'toggle-done',
+        onClick: function () { state.showDone = !state.showDone; UOS.router.refresh(); }
+      }));
+    }
+    return out.filter(Boolean);
+  }
+
+  /* ── Vista global ────────────────────────────────────────── */
+
+  UOS.views.assessments = {
+    nav: 'assessments',
+    title: function () { return 'Evaluaciones'; },
+    render: function () {
+      const active = new Set(S.subjects({ archived: false }).map(function (s) { return s.id; }));
+      const all = S.assessments().filter(function (a) { return active.has(a.subjectId); });
+      const list = all.filter(function (a) {
+        if (viewState.filter === 'all') return true;
+        return (C.isExam(a) ? 'exam' : 'task') === viewState.filter;
+      });
+      const nExams = C.upcoming({ group: 'exam' }).length;
+      const nTasks = C.upcoming({ group: 'task' }).length;
+
+      const head = ui.pageHead({
+        title: 'Evaluaciones',
+        subtitle: U.plural(nExams, 'examen pendiente', 'exámenes pendientes') + ' · ' + U.plural(nTasks, 'entrega pendiente', 'entregas pendientes'),
+        actions: [ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
+      });
+
+      const filter = el('div', { class: 'seg seg--tabs', role: 'tablist' }, [['all', 'Todas'], ['exam', 'Exámenes'], ['task', 'Entregas y prácticas']].map(function (x) {
+        return el('button', {
+          type: 'button', role: 'tab', class: 'seg__btn' + (viewState.filter === x[0] ? ' is-on' : ''), 'aria-selected': String(viewState.filter === x[0]),
+          on: { click: function () { viewState.filter = x[0]; UOS.router.refresh(); } }
+        }, x[1]);
+      }));
+
+      let body;
+      if (!all.length) {
+        body = ui.empty({
+          icon: 'exam', title: 'Sin exámenes ni entregas',
+          text: active.size ? 'Añade fechas de exámenes, parciales y entregas. Aparecerán en el inicio con su cuenta atrás.' : 'Primero crea una asignatura.',
+          actions: [active.size
+            ? ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })
+            : ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { UOS.feature.subjects.openForm(); } })]
+        });
+      } else {
+        const secs = sections(list, { showSubject: true }, viewState);
+        body = secs.length ? el('div', { class: 'stack' }, secs) : ui.empty({ compact: true, icon: 'search', title: 'Nada con este filtro' });
+      }
+      return el('div', { class: 'page' }, [head, all.length ? filter : null, body]);
+    }
+  };
+
+  /* ── Pestaña de la asignatura ────────────────────────────── */
+
+  function renderTab(s) {
+    const st = tabState[s.id] || (tabState[s.id] = { showDone: false });
+    const list = S.assessments(s.id);
+    const add = function () { openForm(null, { subjectId: s.id }); };
+    if (!list.length) {
+      return el('div', { class: 'card card--list' }, ui.empty({
+        icon: 'exam', title: 'Sin evaluaciones',
+        text: 'Añade los exámenes, parciales y entregas de ' + s.name + ', con los temas que entran y su peso en la nota.',
+        actions: [ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: add })]
+      }));
+    }
+    const g = C.grades(s.id);
+    return el('div', { class: 'stack' }, [
+      el('div', { class: 'toolbar' }, [
+        g ? el('span', { class: 'toolbar__note' }, [I.get('award', 15), el('span', {
+          text: (g.weighted ? 'Media ponderada ' : 'Media ') + U.fmtNum(g.avg, 2) + ' · ' + U.plural(g.count, 'nota', 'notas') +
+            (g.weightCovered != null ? ' · ' + U.fmtNum(g.weightCovered) + ' % del peso calificado' : '')
+        })]) : null,
+        el('span', { class: 'toolbar__spacer' }),
+        ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: add })
+      ]),
+      sections(list, {}, st)
+    ]);
+  }
+
+  UOS.feature.assessments = { openForm, row, renderTab, toggleDone, remove };
+})();

@@ -1,0 +1,188 @@
+/* University OS — apuntes personales por asignatura (y opcionalmente por tema).
+   Editor con guardado automático: no hay botón de guardar que olvidar. */
+(function () {
+  'use strict';
+
+  const U = UOS.utils, I = UOS.icons, S = UOS.store, ui = UOS.ui, el = U.el;
+  UOS.feature = UOS.feature || {};
+
+  const filters = {};
+  const f = function (sid) { return filters[sid] || (filters[sid] = { q: '', unit: '' }); };
+
+  function excerpt(body, n) {
+    const t = String(body || '').replace(/\s+/g, ' ').trim();
+    return t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
+  }
+
+  function remove(id) {
+    const rec = S.deleteNote(id);
+    if (rec) ui.toast('Apunte eliminado', { action: { label: 'Deshacer', onClick: function () { S.restore('notes', rec); } } });
+  }
+
+  function togglePin(id) {
+    const n = S.note(id);
+    if (n) S.saveNote({ id: id, subjectId: n.subjectId, pinned: !n.pinned });
+  }
+
+  /**
+   * Editor. Un apunte nuevo no se crea hasta que se escribe algo: abrir y
+   * cerrar sin escribir no deja apuntes vacíos.
+   */
+  function openEditor(noteId, defaults) {
+    const d = defaults || {};
+    const note = noteId ? S.note(noteId) : null;
+    const subjectId = note ? note.subjectId : d.subjectId;
+    const subject = S.subject(subjectId);
+    if (!subject) return;
+    let id = note ? note.id : null;
+    let pinned = note ? note.pinned : false;
+
+    const title = el('input', { class: 'note-editor__title', placeholder: 'Título', maxlength: 200, value: note ? note.title : '', 'aria-label': 'Título del apunte', autofocus: !note });
+    const body = el('textarea', { class: 'note-editor__body', placeholder: 'Escribe tus apuntes…', 'aria-label': 'Texto del apunte' });
+    body.value = note ? note.body : '';
+    const unitSel = el('select', { class: 'input select input--sm', 'aria-label': 'Tema' },
+      [el('option', { value: '', text: 'Sin tema' })].concat(S.units(subjectId).map(function (u, i) {
+        return el('option', { value: u.id, text: (i + 1) + '. ' + u.title });
+      })));
+    unitSel.value = note ? (note.unitId || '') : (d.unitId || '');
+    const status = el('span', { class: 'note-editor__status', 'aria-live': 'polite', text: note ? 'Guardado ' + U.relTime(note.updatedAt) : 'Nuevo apunte' });
+    const pinBtn = el('button', { type: 'button', class: 'btn btn--ghost btn--icon btn--sm' + (pinned ? ' is-on' : ''), 'aria-pressed': String(pinned), title: 'Fijar arriba' }, I.get('pin', 16));
+    const words = el('span', { class: 'note-editor__words' });
+
+    function countWords() {
+      const n = (body.value.match(/\S+/g) || []).length;
+      words.textContent = U.plural(n, 'palabra', 'palabras');
+    }
+
+    function saveNow() {
+      const v = { title: title.value, body: body.value, unitId: unitSel.value || null, pinned: pinned };
+      if (!id && !v.title.trim() && !v.body.trim()) return;
+      const rec = S.saveNote(Object.assign({ id: id, subjectId: subjectId }, v));
+      if (rec) { id = rec.id; status.textContent = 'Guardado'; }
+    }
+    const saveLater = U.debounce(saveNow, 600);
+    const typing = function () { status.textContent = 'Guardando…'; countWords(); saveLater(); };
+    title.addEventListener('input', typing);
+    body.addEventListener('input', typing);
+    unitSel.addEventListener('change', function () { saveLater.cancel(); saveNow(); });
+    pinBtn.addEventListener('click', function () {
+      pinned = !pinned;
+      pinBtn.classList.toggle('is-on', pinned);
+      pinBtn.setAttribute('aria-pressed', String(pinned));
+      saveLater.cancel();
+      saveNow();
+    });
+    title.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); body.focus(); } });
+    // Si la app pasa a segundo plano (móvil), se guarda ya.
+    const onHide = function () { if (document.visibilityState === 'hidden') saveLater.flush(); };
+    document.addEventListener('visibilitychange', onHide);
+    countWords();
+
+    const more = ui.iconButton('more', 'Más acciones', function (ev) {
+      ui.menu(ev.currentTarget, [
+        { label: 'Descargar como .txt', icon: 'download', onClick: function () {
+          saveLater.flush();
+          const name = (title.value.trim() || 'apunte').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
+          ui.downloadBlob(new Blob([(title.value ? title.value + '\n\n' : '') + body.value], { type: 'text/plain;charset=utf-8' }), name + '.txt');
+        } },
+        'sep',
+        { label: 'Eliminar apunte', icon: 'trash', danger: true, disabled: !id && !body.value && !title.value, onClick: function () {
+          saveLater.cancel();
+          const target = id;
+          m.close(true);
+          if (target) remove(target);
+        } }
+      ]);
+    }, { size: 'sm' });
+
+    const m = ui.modal({
+      title: note ? 'Apunte' : 'Nuevo apunte',
+      subtitle: subject.name,
+      size: 'lg',
+      className: 'note-modal',
+      headExtra: el('div', { class: 'note-editor__tools' }, [pinBtn, more]),
+      body: el('div', { class: 'note-editor' }, [
+        title,
+        el('div', { class: 'note-editor__meta' }, [unitSel, status, words]),
+        body
+      ]),
+      onClose: function () { saveLater.flush(); document.removeEventListener('visibilitychange', onHide); }
+    });
+    setTimeout(function () { (note ? body : title).focus(); }, 30);
+  }
+
+  /* ── Vista ───────────────────────────────────────────────── */
+
+  /** Fila compacta (ficha del tema). */
+  function row(n) {
+    return el('div', { class: 'drow drow--compact' }, [
+      el('span', { class: 'ficon ficon--note' }, I.get('pen', 16)),
+      el('button', { type: 'button', class: 'drow__main', on: { click: function () { openEditor(n.id); } } }, [
+        el('span', { class: 'drow__name', text: n.title || excerpt(n.body, 60) || 'Sin título' }),
+        el('span', { class: 'drow__meta', text: 'Editado ' + U.relTime(n.updatedAt) })
+      ])
+    ]);
+  }
+
+  function noteCard(n, units) {
+    const unit = n.unitId ? units.find(function (u) { return u.id === n.unitId; }) : null;
+    return el('article', { class: 'ncard' + (n.pinned ? ' is-pinned' : '') }, [
+      el('button', { type: 'button', class: 'ncard__open', 'data-focus-key': 'note-' + n.id, on: { click: function () { openEditor(n.id); } } }, [
+        el('h3', { class: 'ncard__title' }, [n.pinned ? I.get('pin', 13) : null, el('span', { text: n.title || 'Sin título' })]),
+        el('p', { class: 'ncard__text', text: excerpt(n.body, 220) || 'Vacío' })
+      ]),
+      el('div', { class: 'ncard__foot' }, [
+        unit ? el('span', { class: 'ncard__unit', text: unit.title }) : el('span', { class: 'ncard__unit is-muted', text: 'Sin tema' }),
+        el('span', { class: 'ncard__date', text: U.relTime(n.updatedAt) }),
+        ui.iconButton('more', 'Más acciones', function (ev) {
+          ui.menu(ev.currentTarget, [
+            { label: n.pinned ? 'Desfijar' : 'Fijar arriba', icon: 'pin', onClick: function () { togglePin(n.id); } },
+            'sep',
+            { label: 'Eliminar', icon: 'trash', danger: true, onClick: function () { remove(n.id); } }
+          ]);
+        }, { size: 'sm' })
+      ])
+    ]);
+  }
+
+  function renderTab(s) {
+    const st = f(s.id);
+    const all = S.notes(s.id);
+    const units = S.units(s.id);
+    if (st.unit && st.unit !== '_none' && !units.some(function (u) { return u.id === st.unit; })) st.unit = '';
+    const q = U.norm(st.q);
+    const list = all.filter(function (n) {
+      if (st.unit === '_none' ? n.unitId : st.unit && n.unitId !== st.unit) return false;
+      return !q || U.norm(n.title + ' ' + n.body).indexOf(q) > -1;
+    });
+    const newNote = function () { openEditor(null, { subjectId: s.id, unitId: st.unit && st.unit !== '_none' ? st.unit : null }); };
+
+    if (!all.length) {
+      return el('div', { class: 'card card--list' }, ui.empty({
+        icon: 'pen', title: 'Tus apuntes de ' + s.name,
+        text: 'Resúmenes, dudas para tutoría, fórmulas… Se guardan solos mientras escribes.',
+        actions: [ui.button('Nuevo apunte', { kind: 'primary', icon: 'plus', onClick: newNote })]
+      }));
+    }
+
+    const search = el('input', { class: 'input input--search', type: 'search', placeholder: 'Buscar en los apuntes', value: st.q, 'aria-label': 'Buscar apuntes', 'data-focus-key': 'note-search' });
+    search.addEventListener('input', function () { st.q = search.value; UOS.router.refresh(); });
+    const unitSel = el('select', { class: 'input select', 'aria-label': 'Filtrar por tema' },
+      [el('option', { value: '', text: 'Todos los temas' }), el('option', { value: '_none', text: 'Sin tema' })]
+        .concat(units.map(function (u, i) { return el('option', { value: u.id, text: (i + 1) + '. ' + u.title }); })));
+    unitSel.value = st.unit;
+    unitSel.addEventListener('change', function () { st.unit = unitSel.value; UOS.router.refresh(); });
+
+    return el('div', { class: 'stack' }, [
+      el('div', { class: 'toolbar' }, [
+        search, units.length ? unitSel : null, el('span', { class: 'toolbar__spacer' }),
+        ui.button('Nuevo apunte', { kind: 'primary', icon: 'plus', onClick: newNote })
+      ]),
+      list.length
+        ? el('div', { class: 'ncard-grid' }, list.map(function (n) { return noteCard(n, units); }))
+        : ui.empty({ compact: true, icon: 'search', title: 'Ningún apunte coincide con el filtro' })
+    ]);
+  }
+
+  UOS.feature.notes = { renderTab, openEditor, row, remove };
+})();

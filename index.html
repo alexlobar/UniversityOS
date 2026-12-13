@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es" data-build="1.1.0">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Solo recursos propios: ningún script, fuente ni servicio externo. blob: es para ver los documentos guardados. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>University OS</title>
+  <meta name="description" content="Sistema académico personal: asignaturas, temas, documentos, apuntes y evaluaciones. Privado: todo se guarda en tu dispositivo.">
+  <meta name="theme-color" content="#fbfbfa">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="University OS">
+  <script src="js/boot-theme.js"></script>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/views.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar" aria-label="Navegación principal">
+      <a class="brand" href="#/">
+        <span class="brand__logo"><span data-icon="cap" data-size="17"></span></span>
+        <span class="brand__name">University OS</span>
+      </a>
+
+      <button type="button" class="nav__item nav__item--search" id="searchBtn" title="Buscar (Ctrl K)"><span data-icon="search"></span><span>Buscar</span><kbd class="kbd">Ctrl K</kbd></button>
+
+      <nav class="nav">
+        <a class="nav__item" href="#/" data-nav="dashboard"><span data-icon="home"></span><span>Inicio</span></a>
+        <a class="nav__item" href="#/asignaturas" data-nav="subjects"><span data-icon="book"></span><span>Asignaturas</span></a>
+        <a class="nav__item" href="#/calendario" data-nav="calendar"><span data-icon="calendar"></span><span>Calendario</span></a>
+        <a class="nav__item" href="#/evaluaciones" data-nav="assessments"><span data-icon="exam"></span><span>Evaluaciones</span></a>
+      </nav>
+
+      <div class="side-timer" id="sideTimer"></div>
+
+      <div class="side-section">
+        <div class="side-section__head">
+          <span>Mis asignaturas</span>
+          <button type="button" class="side-add" id="sideAdd" title="Nueva asignatura" aria-label="Nueva asignatura"><span data-icon="plus" data-size="14"></span></button>
+        </div>
+        <div class="side-subjects" id="sidebarSubjects"></div>
+      </div>
+
+      <div class="sidebar__foot">
+        <button type="button" class="nav__item nav__item--install" id="installBtn" hidden><span data-icon="download"></span><span>Instalar app</span></button>
+        <a class="nav__item" href="#/ajustes" data-nav="settings"><span data-icon="sliders"></span><span>Ajustes</span></a>
+        <button type="button" class="nav__item" id="themeBtn" title="Cambiar tema"><span id="themeIcon"></span><span id="themeLabel">Tema</span></button>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <div class="banners" id="banners"></div>
+      <div class="view" id="view"></div>
+    </main>
+
+    <div class="timer-bar" id="timerBar" role="region" aria-label="Cronómetro de estudio" hidden></div>
+
+    <nav class="tabbar" aria-label="Navegación principal">
+      <a class="tabbar__item" href="#/" data-nav="dashboard"><span data-icon="home" data-size="20"></span><span>Inicio</span></a>
+      <a class="tabbar__item" href="#/asignaturas" data-nav="subjects"><span data-icon="book" data-size="20"></span><span>Asignaturas</span></a>
+      <a class="tabbar__item" href="#/calendario" data-nav="calendar"><span data-icon="calendar" data-size="20"></span><span>Calendario</span></a>
+      <a class="tabbar__item" href="#/evaluaciones" data-nav="assessments"><span data-icon="exam" data-size="20"></span><span>Evaluaciones</span></a>
+      <a class="tabbar__item" href="#/ajustes" data-nav="settings"><span data-icon="sliders" data-size="20"></span><span>Ajustes</span></a>
+    </nav>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <noscript><p class="startup-error">University OS necesita JavaScript activado.</p></noscript>
+
+  <!-- Orden: utils → icons → db → store → calc → ui → router → vistas → app -->
+  <script src="js/core/utils.js"></script>
+  <script src="js/core/icons.js"></script>
+  <script src="js/core/db.js"></script>
+  <script src="js/core/store.js"></script>
+  <script src="js/core/calc.js"></script>
+  <script src="js/core/zip.js"></script>
+  <script src="js/core/ics.js"></script>
+  <script src="js/core/ui.js"></script>
+  <script src="js/core/router.js"></script>
+  <script src="js/views/subjects.js"></script>
+  <script src="js/views/topics.js"></script>
+  <script src="js/views/documents.js"></script>
+  <script src="js/views/notes.js"></script>
+  <script src="js/views/assessments.js"></script>
+  <script src="js/views/study.js"></script>
+  <script src="js/views/calendar.js"></script>
+  <script src="js/views/search.js"></script>
+  <script src="js/views/dashboard.js"></script>
+  <script src="js/views/settings.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

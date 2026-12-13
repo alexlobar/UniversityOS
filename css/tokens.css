@@ -1,0 +1,113 @@
+/* University OS — variables de diseño. Todo el aspecto sale de aquí:
+   el tema oscuro solo redefine estas variables. */
+
+:root {
+  /* Tipografía: la del sistema (sin fuentes externas, por privacidad y offline) */
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 22px;
+  --fs-2xl: 28px;
+
+  /* Espaciado y formas */
+  --r-sm: 6px;
+  --r: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --sidebar-w: 248px;
+  --content-w: 1160px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --t-fast: 120ms;
+  --t: 180ms;
+
+  /* Estados de los temas y tonos semánticos (iguales en ambos temas, se ajustan abajo) */
+  --st-pending: #9aa0aa;
+  --st-studying: #e8a317;
+  --st-studied: #2fb36b;
+  --st-reviewed: #7c6cf2;
+}
+
+/* ── Claro ───────────────────────────────────────────────── */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fbfbfa;
+  --bg-side: #f5f5f3;
+  --surface: #ffffff;
+  --surface-2: #f7f7f5;
+  --hover: #f0f0ee;
+  --active: #e9e9e6;
+  --border: #e7e7e3;
+  --border-strong: #d7d7d2;
+  --text: #1b1c1f;
+  --text-2: #5d6069;
+  --text-3: #8d9099;
+  --accent: #5b5fd9;
+  --accent-hover: #4b4fc9;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(91, 95, 217, .10);
+  --accent-fg: #4a4ec4;
+  --success: #1f9d57;
+  --success-soft: rgba(31, 157, 87, .10);
+  --warning: #b7791f;
+  --warning-soft: rgba(232, 163, 23, .14);
+  --danger: #d93f45;
+  --danger-soft: rgba(217, 63, 69, .09);
+  --info: #2f7bd8;
+  --info-soft: rgba(47, 123, 216, .10);
+  --shadow-sm: 0 1px 2px rgba(17, 17, 26, .05);
+  --shadow: 0 1px 2px rgba(17, 17, 26, .04), 0 4px 16px rgba(17, 17, 26, .06);
+  --shadow-lg: 0 12px 48px rgba(17, 17, 26, .18), 0 2px 6px rgba(17, 17, 26, .06);
+  --backdrop: rgba(24, 24, 30, .34);
+  --ring: 0 0 0 3px rgba(91, 95, 217, .25);
+  --status-check: #ffffff;
+  --track: #ececea;
+}
+
+/* ── Oscuro ──────────────────────────────────────────────── */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d0e11;
+  --bg-side: #0a0b0d;
+  --surface: #141518;
+  --surface-2: #191a1e;
+  --hover: #1d1e23;
+  --active: #24262b;
+  --border: #24262c;
+  --border-strong: #31343b;
+  --text: #ececef;
+  --text-2: #a3a6b0;
+  --text-3: #6f727d;
+  --accent: #7377f5;
+  --accent-hover: #8589ff;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(115, 119, 245, .16);
+  --accent-fg: #a2a5ff;
+  --success: #46c584;
+  --success-soft: rgba(70, 197, 132, .13);
+  --warning: #f0b232;
+  --warning-soft: rgba(240, 178, 50, .13);
+  --danger: #f2676d;
+  --danger-soft: rgba(242, 103, 109, .13);
+  --info: #5aa2ff;
+  --info-soft: rgba(90, 162, 255, .13);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .25);
+  --shadow-lg: 0 16px 56px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .04);
+  --backdrop: rgba(0, 0, 0, .58);
+  --ring: 0 0 0 3px rgba(115, 119, 245, .35);
+  --status-check: #0d0e11;
+  --track: #22242a;
+  --st-pending: #6f727d;
+  --st-studying: #f0b232;
+  --st-studied: #46c584;
+  --st-reviewed: #9488ff;
+}
+
+@media (max-width: 860px) {
+  :root { --fs: 15px; --fs-sm: 13px; --fs-xs: 12px; }
+}
