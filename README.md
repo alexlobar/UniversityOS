@@ -2,12 +2,13 @@
 
 Sistema operativo académico personal: tus asignaturas con sus temas, documentos (PDF, PowerPoint…), apuntes y evaluaciones, el tiempo que estudias, un calendario y un inicio que te dice qué viene, qué estudiar ahora y cómo vas. HTML, CSS y JavaScript vanilla: sin dependencias, sin build, offline, con los datos en **IndexedDB** de este navegador.
 
-**Versión documentada: 1.1.0** (13-12-2026) · esquema de datos **2** (base de datos y copias).
+**Versión documentada: 1.1.1** (14-12-2026) · esquema de datos **2** (base de datos y copias).
 
 | Versión | Cambios |
 |---|---|
 | 1.0.0 | Fase 1: asignaturas, temas con estado, documentos con visor, apuntes, exámenes y entregas, inicio con indicadores reales, copias de seguridad, tema claro/oscuro, PWA |
 | 1.1.0 | Fase 2: cronómetro de estudio y sesiones a mano, horas por semana en el inicio, calendario (mes y semana) con clases, tutorías y días no lectivos, exportar a `.ics`, búsqueda global (Ctrl K) y copia completa en `.zip` con los documentos |
+| 1.1.1 | Si falta algún archivo de la app o llegó vacío, lo dice en vez de quedarse en blanco; el modo sin conexión no se instala con archivos vacíos |
 
 El análisis, la arquitectura, el esquema completo y el plan por fases están en [`ARQUITECTURA.md`](ARQUITECTURA.md). Sigue la estructura de `../Base-app-web.md`.
 
@@ -26,7 +27,8 @@ css/tokens.css         Colores, tipografía, radios y sombras de los dos temas
 css/base.css           Reset, utilidades y el armazón (barra lateral, barra inferior)
 css/components.css     Botones, formularios, tarjetas, modales, menús, avisos…
 css/views.css          Lo propio de cada pantalla
-js/boot-theme.js       Aplica el tema antes de pintar (sin destello blanco)
+js/boot-theme.js       Aplica el tema antes de pintar (sin destello blanco) y avisa si
+                       la app no ha cargado entera (lista PARTS: al día con index.html)
 js/core/utils.js       Fechas locales, números, DOM (el), catálogos y LA VERSIÓN
 js/core/icons.js       Iconos SVG en línea
 js/core/db.js          IndexedDB: apertura, migraciones por versión y transacciones
@@ -136,9 +138,19 @@ Las copias de la versión 1.0.0 (esquema 1) se siguen importando: llegan sin ses
 ## Publicar una versión nueva
 
 1. Cambia la versión en los **tres** sitios: `VERSION` y `BUILD_DATE` en `js/core/utils.js`, `CACHE` en `sw.js` y `data-build` en `index.html`. Si no coinciden, la app lo avisa al arrancar.
-2. Si añades un archivo, apúntalo también en `ASSETS` de `sw.js`.
+2. Si añades un archivo, apúntalo también en `ASSETS` de `sw.js` (y, si es un script, en `PARTS` de `js/boot-theme.js`).
 3. Añade la fila a la tabla de versiones de arriba.
-4. Sube los cambios. Al abrirla, la app descarga la versión nueva y se recarga sola una vez.
+4. En el repositorio, *Add file → Upload files* y arrastra **el contenido** de esta carpeta (no la carpeta), en un solo commit titulado `vX.Y.Z`.
+5. A los 2-3 minutos, **comprueba la publicación** desde PowerShell en `Plantillas`:
+
+   ```powershell
+   & "$env:OneDrive\Escritorio\MiNeotex\Plantillas\Comprobar-publicacion.ps1" UniversityOS
+   ```
+
+   Compara el contenido de cada archivo del PC con el del repositorio y con el que sirve la web, y dice qué hacer: volver a subir lo que no llegó al repositorio, o, si el repositorio está bien y la web no, esperar 10 minutos y, si sigue, hacer un commit nuevo para que GitHub publique otra vez.
+6. Al abrirla, la app descarga la versión nueva y se recarga sola una vez.
+
+**Qué pasó con la 1.1.0.** El repositorio tenía los 36 archivos completos y el despliegue de GitHub Pages figuraba como correcto, pero la web servía 19-21 archivos vacíos (0 bytes, cabecera `ETag "…-0"`). Cada servidor de su red daba una lista distinta, y la app se quedaba en blanco en el móvil. No fue la subida ni OneDrive. Desde la 1.1.1, si pasa, la app dice qué le falta en lugar de quedarse en blanco, y el modo sin conexión no se instala con archivos vacíos. Un commit nuevo hace que GitHub vuelva a publicar.
 
 El service worker solo borra las cachés que empiezan por `university-os-v`: el resto de apps de `alexlobar.github.io` comparten el almacén de cachés.
 

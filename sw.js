@@ -2,7 +2,7 @@
    La versión debe coincidir con VERSION en js/core/utils.js y data-build en index.html.
    Cambiar CACHE es lo que obliga al móvil a descargar la versión nueva. */
 const PREFIX = 'university-os-v';
-const CACHE = PREFIX + '1.1.0';
+const CACHE = PREFIX + '1.1.1';
 const ASSETS = [
   './', './index.html', './manifest.json', './icon.svg',
   './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
@@ -17,10 +17,26 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', function (event) {
-  event.waitUntil(caches.open(CACHE)
+  // Se descarga todo y se comprueba ANTES de guardar nada: un archivo vacío
+  // (publicación a medias) se quedaría en la caché para siempre, porque volver a
+  // subirlo bien no cambia este sw.js. Si algo falla, no se instala y el
+  // navegador lo reintenta en la próxima visita.
+  event.waitUntil(Promise.all(ASSETS.map(function (u) {
     // 'reload' salta la caché HTTP del navegador (GitHub Pages da 10 min):
     // así no se cuela un archivo de la versión anterior en la caché nueva.
-    .then(function (c) { return c.addAll(ASSETS.map(function (u) { return new Request(u, { cache: 'reload' }); })); })
+    return fetch(new Request(u, { cache: 'reload' })).then(function (res) {
+      if (!res.ok) throw new Error(u + ': ' + res.status);
+      return res.clone().blob().then(function (b) {
+        if (!b.size) throw new Error(u + ' está vacío');
+        return [u, res];
+      });
+    });
+  }))
+    .then(function (pairs) {
+      return caches.open(CACHE).then(function (c) {
+        return Promise.all(pairs.map(function (p) { return c.put(p[0], p[1]); }));
+      });
+    })
     .then(function () { return self.skipWaiting(); }));
 });
 
@@ -43,7 +59,7 @@ self.addEventListener('fetch', function (event) {
   event.respondWith(caches.match(req, { ignoreSearch: true }).then(function (cached) {
     if (cached) return cached;
     return fetch(req).then(function (res) {
-      if (res && res.status === 200 && res.type === 'basic') {
+      if (res && res.status === 200 && res.type === 'basic' && res.headers.get('content-length') !== '0') {
         const copy = res.clone();
         caches.open(CACHE).then(function (c) { c.put(req, copy); });
       }
