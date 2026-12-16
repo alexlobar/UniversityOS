@@ -2,13 +2,14 @@
 
 Sistema operativo académico personal: tus asignaturas con sus temas, documentos (PDF, PowerPoint…), apuntes y evaluaciones, el tiempo que estudias, un calendario y un inicio que te dice qué viene, qué estudiar ahora y cómo vas. HTML, CSS y JavaScript vanilla: sin dependencias, sin build, offline, con los datos en **IndexedDB** de este navegador.
 
-**Versión documentada: 1.1.1** (14-12-2026) · esquema de datos **2** (base de datos y copias).
+**Versión documentada: 1.2.0** (16-12-2026) · base de datos versión **2** · copias con esquema **3**.
 
 | Versión | Cambios |
 |---|---|
 | 1.0.0 | Fase 1: asignaturas, temas con estado, documentos con visor, apuntes, exámenes y entregas, inicio con indicadores reales, copias de seguridad, tema claro/oscuro, PWA |
 | 1.1.0 | Fase 2: cronómetro de estudio y sesiones a mano, horas por semana en el inicio, calendario (mes y semana) con clases, tutorías y días no lectivos, exportar a `.ics`, búsqueda global (Ctrl K) y copia completa en `.zip` con los documentos |
 | 1.1.1 | Si falta algún archivo de la app o llegó vacío, lo dice en vez de quedarse en blanco; el modo sin conexión no se instala con archivos vacíos |
+| 1.2.0 | Fase 3: sistema de evaluación de cada asignatura (bloques con peso y nota mínima, se puede pegar de la guía docente), pestaña **Notas** con la nota que llevas y la calculadora de lo que necesitas en el examen, y trabajos individuales o en grupo con sus integrantes |
 
 El análisis, la arquitectura, el esquema completo y el plan por fases están en [`ARQUITECTURA.md`](ARQUITECTURA.md). Sigue la estructura de `../Base-app-web.md`.
 
@@ -39,7 +40,8 @@ js/core/ics.js         Exportar fechas a .ics (RFC 5545)
 js/core/ui.js          Tema, avisos, modales, menús, formularios y piezas visuales
 js/core/router.js      Rutas por hash (#/asignaturas/:id/temas, #/calendario/semana…)
 js/views/*.js          Una vista por archivo: subjects, topics, documents, notes,
-                       assessments, study (cronómetro y sesiones), calendar,
+                       assessments, grades (pestaña Notas y calculadora),
+                       study (cronómetro y sesiones), calendar,
                        search, dashboard, settings
 js/app.js              Arranque, barra lateral, instalación y avisos
 ```
@@ -56,13 +58,14 @@ Orden de carga = orden de dependencia: `utils → icons → db → store → cal
 
 **Buscar** (Ctrl K, «/» o el botón de la barra lateral): asignaturas, temas, documentos, apuntes (también dentro del texto), evaluaciones y eventos, sin distinguir mayúsculas ni tildes. Flechas e Intro para abrir.
 
-**Asignaturas.** Tarjetas con color, créditos, profesor, progreso y la próxima evaluación; activas o archivadas. Cada asignatura tiene cinco pestañas:
+**Asignaturas.** Tarjetas con color, créditos, profesor, progreso y la próxima evaluación; activas o archivadas. Cada asignatura tiene seis pestañas:
 
 - **Resumen**: progreso del temario, evaluaciones pendientes (también las que aún no tienen fecha), profesorado, materiales y notas.
 - **Temas**: escribe uno y pulsa Intro, o **pega el índice entero** (una línea por tema; quita «1.», «-» y líneas vacías). Cada tema tiene cuatro estados (*Sin empezar*, *En curso*, *Estudiado*, *Repasado*), se reordena y abre una **ficha** con sus documentos, apuntes y las evaluaciones en las que entra.
 - **Documentos**: sube con el botón o **arrastrando** archivos. La categoría se adivina por el nombre (*Teoría*, *Ejercicios*, *Exámenes anteriores*…) y se puede cambiar, igual que el tema al que pertenece. El **visor** abre PDF, imágenes, vídeo, audio y texto; lo demás (PowerPoint, Word…) se descarga.
 - **Apuntes**: editor con guardado automático, vinculables a un tema, fijables arriba y descargables como `.txt`.
-- **Evaluaciones**: exámenes, parciales, entregas, prácticas y presentaciones, con fecha, hora, peso, lugar, temas que entran y nota.
+- **Evaluaciones**: exámenes, parciales, trabajos, prácticas y presentaciones, con fecha, hora, peso, lugar, temas que entran, nota y su **bloque de la guía**. Los trabajos, prácticas y presentaciones pueden ser **individuales o en grupo**, con sus integrantes.
+- **Notas**: el **reparto de la nota** según la guía docente (bloques con nombre, peso y nota mínima; se escriben o se **pegan de la guía**, una línea por bloque con su %, y las reglas que la app no calcula se apuntan como texto). Enseña la **nota que llevas** en lo calificado, los puntos asegurados y, con todo calificado, la nota final. La **calculadora** deja suponer notas para lo pendiente (no se guardan): con un solo bloque en blanco dice qué nota necesitas en él para el 5, el 7 y el 9, sin bajar nunca de su mínimo. Un bloque sin evaluaciones en la app (participación…) admite su nota directa.
 
 **Evaluaciones.** Todas juntas por meses, con *Fecha pasada sin marcar* arriba, *Sin fecha* y *Hechas* al final.
 
@@ -78,7 +81,10 @@ La app **no inventa** resultados ni porcentajes de dominio. Cada cifra sale de a
 |---|---|
 | Progreso de una asignatura | temas *Estudiado* + *Repasado* entre el total. Sin temas no hay porcentaje |
 | Cobertura de un examen | lo mismo, sobre los temas que marcaste que entran (o todo el temario si no marcaste ninguno, y lo dice) |
-| Media | notas pasadas a base 10; ponderada solo si todas las evaluaciones con nota tienen peso. Dice cuántas notas y qué % del peso lleva |
+| Media (asignatura sin reparto de la nota) | notas pasadas a base 10; ponderada solo si todas las evaluaciones con nota tienen peso. Dice cuántas notas y qué % del peso lleva |
+| Nota que llevas | con el reparto de la guía: media ponderada de lo calificado, con el % de la nota que ya está calificado y los puntos asegurados sobre 10. Lo pendiente no cuenta |
+| Nota final | solo con todo calificado y los bloques sumando 100 %. Aprobado = 5 y todos los mínimos cumplidos; si falla un mínimo lo dice |
+| Lo que necesitas | (objetivo × 100 − puntos calificados y supuestos) ÷ peso pendiente del bloque en blanco, redondeado hacia arriba y nunca por debajo de su mínimo. Más de 10 = «imposible». Sin pesos que sumen 100 %, no hay calculadora |
 | Qué estudiar ahora | orden del temario dentro del examen más cercano; nunca «puntos débiles» que no se han medido |
 | Horas de estudio | suma de las sesiones registradas (cronómetro o a mano), cada una entera en el día en que empezó. Sin ninguna sesión, la tarjeta no aparece |
 | Tiempo por tema | suma de las sesiones de ese tema; las sesiones «sin tema concreto» solo cuentan para la asignatura |
@@ -94,12 +100,12 @@ Todo vive en IndexedDB (`universityOS`), en este navegador. Solo el tema va adem
 
 | Almacén | Qué guarda |
 |---|---|
-| `subjects` | asignaturas (nombre, código, periodo, créditos, color, profesorado, archivada) |
+| `subjects` | asignaturas (nombre, código, periodo, créditos, color, profesorado, archivada, reparto de la nota `evaluation` y sus reglas `evaluationNotes`) |
 | `units` | temas (asignatura, orden, título, estado e historial de estados) |
 | `documents` | metadatos de cada archivo (nombre, tipo, tamaño, categoría, tema, `fileId`) |
 | `files` | el contenido de los archivos (Blob), separado para no cargarlo al arrancar |
 | `notes` | apuntes |
-| `assessments` | exámenes y entregas (tipo, fecha, peso, temas, estado, nota) |
+| `assessments` | exámenes y trabajos (tipo, fecha, peso, temas, estado, nota, bloque `componentId`, en grupo `group` e integrantes `members`) |
 | `sessions` | sesiones de estudio (asignatura, tema opcional, día, hora, minutos, cronómetro o a mano, nota) |
 | `events` | eventos del calendario (tipo, asignatura opcional, título, día, horas, lugar, notas, serie semanal) |
 | `meta` | ajustes y el cronómetro en marcha (marcas de tiempo; no va en las copias) |
@@ -109,11 +115,12 @@ Ejemplo de copia (`university-os-AAAA-MM-DD.json`):
 ```json
 {
   "kind": "university-os-backup",
-  "schema": 2,
-  "app": "1.1.0",
-  "exportedAt": "2026-12-13T10:00:00.000Z",
+  "schema": 3,
+  "app": "1.2.0",
+  "exportedAt": "2026-12-16T10:00:00.000Z",
   "data": {
-    "subjects": [{ "id": "…", "name": "Cálculo II", "credits": 6, "color": "indigo" }],
+    "subjects": [{ "id": "…", "name": "Cálculo II", "credits": 6, "color": "indigo",
+      "evaluation": [{ "id": "…", "name": "Examen final", "weight": 60, "minGrade": 4, "grade": null }] }],
     "units": [{ "id": "…", "subjectId": "…", "order": 0, "title": "Integrales impropias", "status": "studied" }],
     "documents": [{ "id": "…", "subjectId": "…", "name": "Tema 1.pdf", "category": "teoria", "fileId": "…" }],
     "sessions": [{ "id": "…", "subjectId": "…", "unitId": "…", "date": "2026-12-13", "time": "09:30", "minutes": 50, "source": "manual" }],
@@ -123,7 +130,7 @@ Ejemplo de copia (`university-os-AAAA-MM-DD.json`):
 }
 ```
 
-Las copias de la versión 1.0.0 (esquema 1) se siguen importando: llegan sin sesiones ni eventos.
+Las copias anteriores se siguen importando: las de la 1.0.0 (esquema 1) llegan sin sesiones ni eventos, y las de la 1.1 (esquema 2) sin reparto de la nota. Una copia de la 1.2 (esquema 3) **no** entra en una app 1.1: así no se pierde el reparto sin avisar.
 
 **Dos copias.** La normal (`.json`, o `.txt` compartido en el móvil) **no lleva el contenido de los documentos**: es ligera para hacerla a menudo. Al importarla en otro dispositivo, los documentos que faltan salen marcados *No está en este dispositivo* y se pueden volver a subir sin perder su tema ni su categoría. La **copia completa** (`university-os-completa-AAAA-MM-DD.zip`, desde *Ajustes → Copias*) lleva además el contenido, en carpetas legibles por asignatura (`documentos/Cálculo II/Tema 1.pdf`), un `university-os.json` y un `LEEME.txt`; se importa con el mismo botón, eligiendo el `.zip` tal cual (también si se descomprimió y se volvió a comprimir). Límite: 4 GB.
 

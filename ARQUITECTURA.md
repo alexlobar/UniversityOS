@@ -331,27 +331,64 @@ calendario con series y día no lectivo, `.ics` (plegado a 75 octetos, escapes, 
 teclado, y copia completa: ZIP leído por .NET, CRC-32 contra el valor de referencia, y exportar →
 borrar todo → importar con el documento abriéndose.
 
-### Fase 3 — Planificación ← **siguiente**
+### Fase 3 — Notas de las asignaturas actuales (v1.2.0) · hecha
+
+Pedido el 16-12-2026: seguir la nota de cada asignatura según su guía docente, saber qué
+hace falta en el examen y apuntar los trabajos (individuales o en grupo).
+
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 3.1 | Sistema de evaluación en la asignatura (`subject.evaluation`: bloques con nombre, peso y nota mínima; más reglas en texto). Editor con filas y *Pegar de la guía* | Pegar «Examen final 60 % (mínimo 4)» crea el bloque con su peso y su mínimo |
+| 3.2 | Cada evaluación se vincula a un bloque (`componentId`); un bloque sin evaluaciones admite nota directa (participación…) | Borrar un bloque desvincula sus evaluaciones sin borrarlas |
+| 3.3 | Pestaña **Notas**: nota de lo calificado, puntos asegurados y, con todo calificado, nota final con los mínimos | Cuadra con la cuenta a mano de un caso de la guía |
+| 3.4 | Calculadora: notas supuestas para lo pendiente; si queda un bloque sin rellenar, qué nota necesita para 5, 7 y 9 (respetando su mínimo) | «Imposible» si pasa de 10; «ya lo tienes» si basta con el mínimo |
+| 3.5 | Trabajos: individual o en grupo, con integrantes; se ven en las filas de evaluaciones | Un trabajo en grupo enseña sus integrantes y su nota |
+| 3.6 | Inicio y resumen de la asignatura: nota actual y, si solo queda un bloque, qué nota hace falta en él | Sin sistema de evaluación, sigue la media de antes |
+
+Decisiones:
+- **Sin migración de base de datos**: el sistema va dentro de la asignatura y el bloque dentro de la
+  evaluación. Las copias pasan a **esquema 3** para que una app 1.1 no importe una copia 1.2 perdiendo
+  el sistema de evaluación.
+- **Dentro de un bloque**, las evaluaciones cuentan lo mismo, salvo que todas tengan su propio peso
+  (entonces se reparte el del bloque en esa proporción). Se dice en pantalla.
+- **Nada inventado**: lo pendiente no tiene nota hasta que el usuario la supone en la calculadora; si los
+  pesos no suman 100 %, no hay nota final ni calculadora (se avisa). Reglas que la app no sabe calcular
+  (p. ej. «si no llegas al mínimo, la nota es la del examen») se apuntan como texto y se enseñan.
+- **Aprobado = 5** sobre 10 y todos los mínimos cumplidos. La nota necesaria se redondea hacia arriba
+  (un 9,833… se dice 9,84: con 9,83 no llegaría).
+- Comprobado (16-12-2026): un caso de guía hecho a mano (60 % examen con mínimo 4, 25 % prácticas, 15 % trabajo)
+  da 7,75 de media, 3,1 puntos asegurados y 4 / 6,5 / 9,84 para 5 / 7 / 9; con un 3,5 en el examen sale 5,2 pero
+  suspenso por el mínimo. La copia ida y vuelta conserva bloques, grupo e integrantes, y quitar un bloque deja
+  su trabajo sin bloque.
+
+### Fase 4 — Expediente (v1.3.0) ← **siguiente**
+
+- Cursos académicos y asignaturas superadas de años anteriores: nota, convocatoria, créditos y tipo.
+- Media del expediente ponderada por créditos (la oficial), créditos aprobados y progreso del grado.
+- Cerrar una asignatura actual la pasa al expediente con su nota final (de la Fase 3).
+- Alta rápida pegando la tabla del expediente de la universidad.
+
+### Fase 5 — Planificación
 
 - Planificador semanal: reparte los temas pendientes entre hoy y cada examen
   según las horas disponibles que indique el usuario.
 - Repaso espaciado a partir del historial de estados de cada tema.
 - Objetivos semanales de horas por asignatura.
 
-### Fase 4 — Rendimiento y debilidades
+### Fase 6 — Rendimiento y debilidades
 
 - Autoevaluación por tema (confianza 1–5, la pone el usuario) y registro de errores en ejercicios.
 - Detección de debilidades **solo con esos datos**: temas con baja confianza,
   muchos errores o sin repasar cerca de un examen. Siempre se muestra el porqué.
 - Evolución de notas por asignatura.
 
-### Fase 5 — Asistente sobre los materiales (opcional)
+### Fase 7 — Asistente sobre los materiales (opcional)
 
 - Extracción de texto de PDFs (pdf.js) y búsqueda dentro de documentos.
 - Asistente con IA sobre los materiales de una asignatura: preguntas de práctica,
   resúmenes, explicación de un tema. Opt-in, con clave propia y aviso de privacidad.
 
-### Fase 6 — Seguridad y varios dispositivos
+### Fase 8 — Seguridad y varios dispositivos
 
 - Contraseña opcional con cifrado de los datos.
 - Sincronización entre dispositivos (carpeta de Drive o backend propio).
@@ -367,7 +404,10 @@ borrar todo → importar con el documento abriéndose.
 | Próximos exámenes | Evaluaciones `exam`/`partial` pendientes con fecha en los próximos 30 días | «Ninguno en 30 días» |
 | Entregas pendientes | Resto de tipos, pendientes, con fecha hoy o futura; las vencidas se cuentan aparte | 0 |
 | Qué estudiar ahora | Temas no estudiados que entran en el examen pendiente más cercano, en orden del temario. Se muestra el motivo («Parcial en 5 días») | Temas pendientes en orden, con «sin examen próximo» |
-| Media de notas | Notas registradas normalizadas a 10; ponderada por `weight` si todas lo tienen, indicando qué % del peso está calificado | La tarjeta no aparece |
+| Media de notas (sin sistema de evaluación) | Notas registradas normalizadas a 10; ponderada por `weight` si todas lo tienen, indicando qué % del peso está calificado | La tarjeta no aparece |
+| Nota actual (con sistema de evaluación) | Σ peso × nota de lo calificado ÷ peso calificado, y los puntos asegurados (Σ peso × nota ÷ 100). Dice qué % del peso está calificado | «Sin notas todavía» |
+| Nota final | Solo con todo calificado y los pesos sumando 100 %; aprobado si ≥ 5 y se cumplen los mínimos | Calculadora con notas supuestas |
+| Qué necesito en un bloque | (objetivo × 100 − lo calificado − lo supuesto) ÷ peso pendiente del bloque, y nunca menos que su mínimo. Solo si es el único bloque sin nota supuesta | «Rellena todas menos una» |
 | Horas de estudio | Suma de los minutos de las sesiones registradas (cronómetro o a mano), por día de inicio. Semana de lunes a domingo | La tarjeta del inicio no aparece hasta la primera sesión |
 | Tiempo por tema | Suma de las sesiones con ese tema | «Sin sesiones de este tema» |
 | Comparación con la semana anterior | Solo la cifra de la semana anterior, sin juicios («mejor», «peor») | Se omite si la semana anterior no tiene sesiones |

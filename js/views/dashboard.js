@@ -133,19 +133,19 @@
   }
 
   function gradesCard(subjects) {
-    const rows = subjects.map(function (s) { return { s: s, g: C.grades(s.id) }; }).filter(function (x) { return x.g; });
+    const rows = subjects.map(function (s) { return { s: s, g: UOS.feature.grades.summary(s.id) }; }).filter(function (x) { return x.g; });
     if (!rows.length) return null;
     return ui.card({
       title: 'Calificaciones', icon: 'award', meta: 'sobre 10',
       flush: true,
       body: el('div', { class: 'rows' }, rows.map(function (x) {
-        return el('a', { class: 'grow', href: UOS.router.subjectHref(x.s.id, 'evaluaciones') }, [
+        return el('a', { class: 'grow', href: UOS.router.subjectHref(x.s.id, 'notas') }, [
           el('span', { class: 'grow__main' }, [
             el('span', { class: 'prow__name' }, [ui.dot(U.colorHex(x.s.color)), el('span', { text: x.s.name })]),
-            el('span', { class: 'grow__detail muted', text: (x.g.weighted ? 'Media ponderada · ' : 'Media · ') + U.plural(x.g.count, 'nota', 'notas') +
-              (x.g.weightCovered != null ? ' · ' + U.fmtNum(x.g.weightCovered) + ' % del peso' : '') })
+            el('span', { class: 'grow__detail muted', text: x.g.detail }),
+            x.g.need ? el('span', { class: 'grow__detail', text: x.g.need }) : null
           ]),
-          el('strong', { class: 'grow__avg' + (x.g.avg < 5 ? ' is-low' : ''), text: U.fmtNum(x.g.avg, 2) })
+          el('strong', { class: 'grow__avg' + (x.g.value < 5 ? ' is-low' : ''), text: U.fmtNum(x.g.value, 2) })
         ]);
       }))
     });

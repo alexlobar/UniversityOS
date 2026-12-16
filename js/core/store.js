@@ -9,7 +9,12 @@ UOS.store = (function () {
   const U = UOS.utils;
   const D = UOS.db;
 
-  const SCHEMA = 2;                       // esquema de las copias exportadas (2: sesiones y eventos)
+  // Esquema de las copias exportadas (2: sesiones y eventos; 3: sistema de evaluación y trabajos).
+  // Sube aunque la base de datos no cambie: así una app anterior rechaza la copia
+  // en vez de importarla perdiendo los campos nuevos.
+  const SCHEMA = 3;
+  const MAX_COMPONENTS = 20;              // bloques del sistema de evaluación de una asignatura
+  const MAX_MEMBERS = 12;                 // integrantes de un trabajo en grupo
   const BACKUP_KIND = 'university-os-backup';
   const COLS = ['subjects', 'units', 'documents', 'notes', 'assessments', 'sessions', 'events'];
   // Colecciones que no existen sin su asignatura (los eventos sí: su asignatura es opcional).
@@ -55,6 +60,37 @@ UOS.store = (function () {
   const pick = function (v, list, def) { return U.byId(list, v) ? v : def; };
   const order = function (v) { return typeof v === 'number' && isFinite(v) ? v : 0; };
 
+  /** Sistema de evaluación de la guía docente: bloques con peso (%), nota mínima y,
+      si el bloque no tiene evaluaciones (participación…), su nota directa. Todo sobre 10. */
+  function cleanEvaluation(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    list.forEach(function (c) {
+      const id = c && idOf(c.id);
+      if (!id || seen.has(id) || out.length >= MAX_COMPONENTS) return;
+      seen.add(id);
+      out.push({
+        id: id,
+        name: txt(c.name, 80).trim() || 'Bloque sin nombre',
+        weight: numOrNull(c.weight, 0, 100),
+        minGrade: numOrNull(c.minGrade, 0, 10),
+        grade: numOrNull(c.grade, 0, 10)
+      });
+    });
+    return out;
+  }
+
+  function cleanMembers(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    list.forEach(function (m) {
+      const n = txt(m, 60).trim();
+      if (n && out.indexOf(n) < 0 && out.length < MAX_MEMBERS) out.push(n);
+    });
+    return out;
+  }
+
   const CLEAN = {
     subjects: function (r) {
       if (!r || !idOf(r.id)) return null;
@@ -71,6 +107,8 @@ UOS.store = (function () {
         credits: numOrNull(r.credits, 0, 60),
         semester: pick(r.semester, U.SEMESTERS, ''),
         archived: !!r.archived,
+        evaluation: cleanEvaluation(r.evaluation),
+        evaluationNotes: txt(r.evaluationNotes, 2000),
         order: order(r.order),
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
@@ -141,6 +179,9 @@ UOS.store = (function () {
         status: r.status === 'done' ? 'done' : 'pending',
         grade: numOrNull(r.grade, 0, 1000),
         maxGrade: numOrNull(r.maxGrade, 1, 1000) || 10,
+        componentId: idOf(r.componentId) || null,
+        group: !!r.group,
+        members: r.group ? cleanMembers(r.members) : [],
         notes: txt(r.notes, 4000),
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
@@ -218,6 +259,10 @@ UOS.store = (function () {
    * se descarta; las referencias a temas inexistentes (o de otra asignatura) se sueltan.
    * Trabaja sobre el objeto que se le pase (el estado o uno temporal al importar).
    */
+  function componentOk(subject, cid) {
+    return !!subject && subject.evaluation.some(function (c) { return c.id === cid; });
+  }
+
   function repair(st) {
     const removed = [], changed = [];
     CHILD_COLS.forEach(function (c) {
@@ -234,6 +279,8 @@ UOS.store = (function () {
     st.assessments.forEach(function (a) {
       const ok = a.unitIds.filter(function (id) { return unitOk(id, a.subjectId); });
       if (ok.length !== a.unitIds.length) { a.unitIds = ok; changed.push(['assessments', a]); }
+      // Un bloque que ya no está en el sistema de evaluación de su asignatura se suelta.
+      if (a.componentId && !componentOk(st.subjects.get(a.subjectId), a.componentId)) { a.componentId = null; changed.push(['assessments', a]); }
     });
     // Un evento de una asignatura que ya no existe se queda, sin asignatura.
     st.events.forEach(function (e) {
@@ -379,7 +426,12 @@ UOS.store = (function () {
     const prev = data.id ? state.subjects.get(data.id) : null;
     const base = prev || { createdAt: now, order: nextOrder(state.subjects.values()) };
     const rec = CLEAN.subjects(Object.assign({}, base, data, { id: prev ? prev.id : U.uid(), updatedAt: now }));
-    return saveRaw('subjects', rec);
+    saveRaw('subjects', rec);
+    // Bloques quitados del sistema de evaluación: sus evaluaciones se quedan, sin bloque.
+    bySubject('assessments', rec.id).forEach(function (a) {
+      if (a.componentId && !componentOk(rec, a.componentId)) saveRaw('assessments', Object.assign({}, a, { componentId: null, updatedAt: now }));
+    });
+    return rec;
   }
 
   /** Lo que se borraría con la asignatura: para la confirmación. */
@@ -657,6 +709,7 @@ UOS.store = (function () {
     const rec = CLEAN.assessments(Object.assign({}, base, data, { id: prev ? prev.id : U.uid(), updatedAt: now }));
     if (!rec || !state.subjects.has(rec.subjectId)) return null;
     rec.unitIds = rec.unitIds.filter(function (u) { return unitBelongs(u, rec.subjectId); });
+    if (rec.componentId && !componentOk(state.subjects.get(rec.subjectId), rec.componentId)) rec.componentId = null;
     return saveRaw('assessments', rec);
   }
 
@@ -816,7 +869,7 @@ UOS.store = (function () {
       schema: SCHEMA,
       app: U.VERSION,
       exportedAt: new Date().toISOString(),
-      note: 'Copia de University OS: asignaturas, temas, apuntes, evaluaciones, sesiones de estudio, eventos, ajustes ' +
+      note: 'Copia de University OS: asignaturas (con su sistema de evaluación), temas, apuntes, evaluaciones y trabajos, sesiones de estudio, eventos, ajustes ' +
         'y la lista de documentos. El contenido de los documentos solo va en la copia completa (.zip).',
       data: data
     };

@@ -22,7 +22,8 @@
     ['js/core/ics.js', 'ics'], ['js/core/ui.js', 'ui'], ['js/core/router.js', 'router'],
     ['js/views/subjects.js', 'feature.subjects'], ['js/views/topics.js', 'feature.topics'],
     ['js/views/documents.js', 'feature.documents'], ['js/views/notes.js', 'feature.notes'],
-    ['js/views/assessments.js', 'feature.assessments'], ['js/views/study.js', 'feature.study'],
+    ['js/views/assessments.js', 'feature.assessments'], ['js/views/grades.js', 'feature.grades'],
+    ['js/views/study.js', 'feature.study'],
     ['js/views/calendar.js', 'feature.calendar'], ['js/views/search.js', 'feature.search'],
     ['js/views/dashboard.js', 'views.dashboard'], ['js/views/settings.js', 'feature.settings'],
     ['js/app.js', 'app']

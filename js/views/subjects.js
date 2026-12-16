@@ -11,7 +11,8 @@
     { id: 'temas', name: 'Temas' },
     { id: 'documentos', name: 'Documentos' },
     { id: 'apuntes', name: 'Apuntes' },
-    { id: 'evaluaciones', name: 'Evaluaciones' }
+    { id: 'evaluaciones', name: 'Evaluaciones' },
+    { id: 'notas', name: 'Notas' }
   ];
 
   const viewState = { showArchived: false };
@@ -272,13 +273,16 @@
       ])
     });
 
-    const gradesCard = g ? ui.card({
+    const gs = UOS.feature.grades.summary(s.id);
+    const hasScheme = s.evaluation.length > 0;
+    const gradesCard = gs || hasScheme || g ? ui.card({
       title: 'Calificaciones', icon: 'award',
-      body: el('div', { class: 'grade-summary' }, [
-        el('p', { class: 'grade-summary__avg', text: U.fmtNum(g.avg, 2) }),
-        el('p', { class: 'muted', text: (g.weighted ? 'Media ponderada' : 'Media') + ' de ' + U.plural(g.count, 'nota registrada', 'notas registradas') +
-          (g.weightCovered != null ? ' · ' + U.fmtNum(g.weightCovered) + ' % del peso calificado' : '') })
-      ])
+      action: ui.link(href(s.id, 'notas'), hasScheme ? 'Ver notas' : 'Calculadora', 'card__link'),
+      body: gs ? el('div', { class: 'grade-summary' }, [
+        el('p', { class: 'grade-summary__avg', text: U.fmtNum(gs.value, 2) }),
+        el('p', { class: 'muted', text: gs.detail }),
+        gs.need ? el('p', { class: 'small', text: gs.need }) : null
+      ]) : el('p', { class: 'muted', text: 'Aún no hay notas.' })
     }) : null;
 
     const description = s.description ? ui.card({ title: 'Descripción', icon: 'info', body: el('p', { class: 'prewrap', text: s.description }) }) : null;
@@ -336,6 +340,7 @@
       else if (tab === 'documentos') panel = UOS.feature.documents.renderTab(s);
       else if (tab === 'apuntes') panel = UOS.feature.notes.renderTab(s);
       else if (tab === 'evaluaciones') panel = UOS.feature.assessments.renderTab(s);
+      else if (tab === 'notas') panel = UOS.feature.grades.renderTab(s);
       else panel = renderOverview(s);
 
       return el('div', { class: 'page subject-page', style: { '--c': hex } }, [head, tabs, el('div', { class: 'tab-panel' }, panel)]);

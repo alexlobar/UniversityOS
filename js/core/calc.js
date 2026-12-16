@@ -123,6 +123,116 @@ UOS.calc = (function () {
     return { count: items.length, avg: avg, weighted: weighted, weightCovered: weightCovered, items: norm };
   }
 
+  /* ── Notas con el sistema de evaluación de la guía ─────────────
+     Solo cuenta lo calificado: lo pendiente no tiene nota hasta que el usuario
+     la supone en la calculadora. Notas sobre 10 y pesos en %. Dentro de un
+     bloque, sus evaluaciones cuentan lo mismo salvo que TODAS tengan peso propio
+     (entonces el peso del bloque se reparte en esa proporción). */
+  const PASS = 5;
+  const EPS = 1e-9;
+  const r2 = function (n) { return Math.round(n * 100) / 100; };
+
+  function evaluation(sid) {
+    const s = S.subject(sid);
+    if (!s || !s.evaluation.length) return null;
+    const list = S.assessments(sid);
+    const comps = s.evaluation.map(function (c) {
+      const w = c.weight || 0;
+      const linked = list.filter(function (a) { return a.componentId === c.id; });
+      const graded = linked.filter(function (a) { return a.status === 'done' && a.grade != null; });
+      const own = linked.length > 1 && linked.every(function (a) { return a.weight != null && a.weight > 0; });
+      const tot = own ? linked.reduce(function (n, a) { return n + a.weight; }, 0) : linked.length;
+      let gradedW = 0, sum = 0;
+      if (linked.length) {
+        graded.forEach(function (a) {
+          const pw = w * (own ? a.weight : 1) / tot;
+          gradedW += pw;
+          sum += pw * (a.grade / a.maxGrade * 10);
+        });
+      } else if (c.grade != null) {
+        gradedW = w;
+        sum = w * c.grade;
+      }
+      return {
+        id: c.id, name: c.name, weight: w, minGrade: c.minGrade, direct: !linked.length, directGrade: c.grade,
+        linked: linked, graded: graded.length, ownWeights: own,
+        gradedW: gradedW, sum: sum, pendingW: Math.max(0, w - gradedW),
+        grade: gradedW > EPS ? sum / gradedW : (w === 0 && c.grade != null ? c.grade : null)
+      };
+    });
+    const weightSum = comps.reduce(function (n, c) { return n + c.weight; }, 0);
+    const gradedW = comps.reduce(function (n, c) { return n + c.gradedW; }, 0);
+    const sum = comps.reduce(function (n, c) { return n + c.sum; }, 0);
+    const res = {
+      comps: comps, weightSum: weightSum, valid: Math.abs(weightSum - 100) < 0.01,
+      gradedW: gradedW, points: sum / 100, current: gradedW > EPS ? sum / gradedW : null, sum: sum,
+      pending: comps.filter(function (c) { return c.pendingW > EPS; }),
+      loose: list.filter(function (a) { return !a.componentId; }),
+      fails: comps.filter(function (c) { return c.pendingW <= EPS && c.minGrade != null && c.grade != null && c.grade < c.minGrade - EPS; }),
+      notes: s.evaluationNotes
+    };
+    if (res.valid && !res.pending.length) {
+      res.final = sum / 100;
+      res.passed = r2(res.final) >= PASS && !res.fails.length;
+    }
+    return res;
+  }
+
+  /** Nota que tendría el bloque si lo que le queda sacara h. */
+  function compGradeWith(c, h) { return c.weight > 0 ? (c.sum + c.pendingW * h) / c.weight : h; }
+
+  /**
+   * Calculadora. sim: { idDeBloque: nota supuesta (0-10) para lo que le queda }.
+   * - Todos los bloques pendientes con nota supuesta → { mode: 'final', final, passed, fails }.
+   * - Exactamente uno en blanco → { mode: 'need', comp, needs: [{ target, need, atMin, possible }] }:
+   *   la nota que necesita para 5, 7 y 9, nunca por debajo de su mínimo.
+   * - Más de uno en blanco → { mode: 'blanks', blanks }.
+   */
+  function simulate(ev, sim) {
+    if (!ev || !ev.valid || !ev.pending.length) return null;
+    sim = sim || {};
+    let sum = ev.sum;
+    const blanks = [];
+    const fails = ev.fails.slice();
+    ev.pending.forEach(function (c) {
+      const h = sim[c.id];
+      if (h == null || !isFinite(h)) { blanks.push(c); return; }
+      sum += c.pendingW * h;
+      if (c.minGrade != null && compGradeWith(c, h) < c.minGrade - EPS) fails.push(c);
+    });
+    if (!blanks.length) {
+      const final = sum / 100;
+      return { mode: 'final', final: final, fails: fails, passed: r2(final) >= PASS && !fails.length };
+    }
+    if (blanks.length > 1) return { mode: 'blanks', blanks: blanks, fails: fails };
+    const x = blanks[0];
+    const minNeed = x.minGrade != null && x.weight > 0 ? Math.max(0, (x.minGrade * x.weight - x.sum) / x.pendingW) : 0;
+    const needs = [5, 7, 9].map(function (t) {
+      const raw = (t * 100 - sum) / x.pendingW;
+      const need = Math.max(raw, minNeed, 0);
+      return { target: t, need: Math.ceil(need * 100 - EPS) / 100, atMin: minNeed > 0 && minNeed >= raw, possible: need <= 10 + EPS };
+    });
+    return { mode: 'need', comp: x, needs: needs, minNeed: minNeed, fails: fails };
+  }
+
+  /** Para el inicio y el resumen: con sistema, la nota actual y, si solo queda un bloque, qué necesita para aprobar. */
+  function gradeSummary(sid) {
+    const ev = evaluation(sid);
+    if (!ev) { const g = grades(sid); return g ? { mode: 'simple', g: g } : null; }
+    let need = null;
+    if (ev.gradedW > EPS && ev.valid && ev.pending.length === 1) {
+      const r = simulate(ev, {});
+      if (r && r.mode === 'need' && !r.fails.length) need = { comp: r.comp, value: r.needs[0].need, possible: r.needs[0].possible, atMin: r.needs[0].atMin };
+    }
+    return { mode: 'scheme', ev: ev, need: need };
+  }
+
+  /** Calificación en palabras (escala española). No hay matrícula de honor: la concede el profesorado. */
+  function gradeLabel(n) {
+    const x = r2(n);
+    return x < 5 ? 'Suspenso' : x < 7 ? 'Aprobado' : x < 9 ? 'Notable' : 'Sobresaliente';
+  }
+
   /* ── Tiempo de estudio ───────────────────────────────────────
      Solo suma sesiones registradas (cronómetro o a mano). Cada sesión cuenta
      entera en el día en que empezó. */
@@ -171,6 +281,7 @@ UOS.calc = (function () {
 
   return {
     isExam, unitCounts, subjectProgress, assessmentUnits, coverage, upcoming, overdue, nextAssessment, studyQueue, grades,
+    evaluation, simulate, compGradeWith, gradeSummary, gradeLabel,
     studyTotals, studyWeek
   };
 })();

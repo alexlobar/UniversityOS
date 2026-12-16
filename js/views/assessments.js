@@ -27,8 +27,18 @@
     }
     const sid0 = a ? a.subjectId : (d.subjectId || subjects[0].id);
     const unitOpts = function (sid) { return S.units(sid).map(function (u, i) { return { id: u.id, name: (i + 1) + '. ' + u.title }; }); };
+    // Bloques del sistema de evaluación de la asignatura (pestaña Notas).
+    const compOpts = function (sid) {
+      const s = S.subject(sid);
+      return [{ id: '', name: 'Sin bloque (no cuenta en la nota)' }].concat((s ? s.evaluation : []).map(function (c) {
+        return { id: c.id, name: c.name + (c.weight != null ? ' · ' + U.fmtNum(c.weight) + ' %' : '') };
+      }));
+    };
+    const hasScheme = function (sid) { const s = S.subject(sid); return !!s && s.evaluation.length > 0; };
 
-    const values = a ? Object.assign({}, a) : { type: d.type || 'exam', subjectId: sid0, date: d.date || '', maxGrade: 10, status: 'pending', unitIds: [] };
+    const values = a
+      ? Object.assign({}, a, { componentId: a.componentId || '', mode: a.group ? 'group' : 'solo', members: a.members.join('\n') })
+      : { type: d.type || 'exam', subjectId: sid0, date: d.date || '', maxGrade: 10, status: 'pending', unitIds: [], componentId: '', mode: 'solo', members: '' };
     const form = ui.form([
       { name: 'type', label: 'Tipo', type: 'select', options: U.ASSESSMENT_TYPES, width: 'third' },
       { name: 'subjectId', label: 'Asignatura', type: 'select', options: subjects.map(function (s) { return { id: s.id, name: s.name }; }), width: 'twothird' },
@@ -36,6 +46,10 @@
       { name: 'date', label: 'Fecha', type: 'date', width: 'third', hint: 'Puedes dejarla vacía si aún no se sabe.' },
       { name: 'time', label: 'Hora', type: 'time', width: 'third' },
       { name: 'weight', label: 'Peso en la nota (%)', type: 'number', min: 0, max: 100, step: 0.5, width: 'third', inputmode: 'decimal' },
+      { name: 'componentId', label: 'Bloque de la guía', type: 'select', options: compOpts(sid0),
+        hint: 'Para la nota de la pestaña Notas. Si el bloque tiene varias evaluaciones y todas llevan peso, el del bloque se reparte en esa proporción; si no, a partes iguales.' },
+      { name: 'mode', label: 'Se hace', type: 'segmented', options: [{ id: 'solo', name: 'Individual' }, { id: 'group', name: 'En grupo' }] },
+      { name: 'members', label: 'Integrantes del grupo', type: 'textarea', rows: 3, maxlength: 800, placeholder: 'Uno por línea', hint: 'Opcional. Uno por línea (hasta 12).' },
       { name: 'place', label: 'Lugar o forma de entrega', placeholder: 'Ej. Aula 3.2 · Campus virtual', maxlength: 160 },
       { name: 'unitIds', label: 'Temas que entran', type: 'checklist', options: unitOpts(sid0),
         hint: 'Si no marcas ninguno, cuenta todo el temario.', empty: 'Esta asignatura aún no tiene temas: contará todo el temario cuando los añadas.' },
@@ -48,7 +62,11 @@
     ], values, {
       onSubmit: function () { if (save()) m.close(true); },
       onChange: function (name, v, api) {
-        if (name === 'subjectId') api.setOptions('unitIds', unitOpts(v.subjectId), []);
+        if (name === 'subjectId') {
+          api.setOptions('unitIds', unitOpts(v.subjectId), []);
+          api.setOptions('componentId', compOpts(v.subjectId), '');
+        }
+        syncFields(api.get());
         // Poner nota implica que ya está hecha.
         if (name === 'grade' && v.grade != null && v.status !== 'done') {
           const on = api.field('status').querySelector('input[value="done"]');
@@ -57,11 +75,23 @@
       }
     });
 
+    // Bloque: solo si la asignatura tiene sistema de evaluación. Grupo: solo en trabajos, entregas y prácticas.
+    function syncFields(v) {
+      form.show('componentId', hasScheme(v.subjectId));
+      form.show('mode', !isExamType(v.type));
+      form.show('members', !isExamType(v.type) && v.mode === 'group');
+    }
+    syncFields(form.get());
+
     function save() {
       if (!form.validate()) return false;
       const v = form.get();
       if (v.grade != null) v.status = 'done';
       v.title = v.title || U.nameOf(U.ASSESSMENT_TYPES, v.type);
+      v.group = !isExamType(v.type) && v.mode === 'group';
+      v.members = v.group ? v.members.split(/\r?\n|,/) : [];
+      v.componentId = hasScheme(v.subjectId) ? v.componentId || null : null;
+      delete v.mode;
       const rec = S.saveAssessment(Object.assign({ id: a ? a.id : null }, v));
       if (rec) ui.toast(a ? 'Evaluación actualizada' : 'Evaluación añadida', { type: 'success' });
       return !!rec;
@@ -97,6 +127,8 @@
     if (rec) ui.toast('Evaluación eliminada', { action: { label: 'Deshacer', onClick: function () { S.restore('assessments', rec); } } });
   }
 
+  function isExamType(type) { const t = U.byId(U.ASSESSMENT_TYPES, type); return !t || t.group === 'exam'; }
+
   /* ── Piezas ──────────────────────────────────────────────── */
 
   function gradeText(a) {
@@ -112,12 +144,14 @@
     const days = a.date ? U.daysFromToday(a.date) : null;
     const late = !done && days != null && days < 0;
     const cov = exam && !done ? C.coverage(a) : null;
+    const comp = a.componentId && s ? s.evaluation.find(function (c) { return c.id === a.componentId; }) : null;
 
     const meta = [
       o.showSubject && s ? ui.subjectChip(s) : null,
       a.time ? el('span', { text: a.time }) : null,
       a.place && !o.compact ? el('span', { text: a.place }) : null,
-      a.weight != null ? el('span', { text: U.fmtNum(a.weight) + ' % de la nota' }) : null,
+      comp ? el('span', { text: comp.name }) : a.weight != null ? el('span', { text: U.fmtNum(a.weight) + ' % de la nota' }) : null,
+      a.group && a.members.length && !o.compact ? el('span', { class: 'group-members', text: 'Con ' + a.members.join(', ') }) : null,
       cov && cov.total ? el('span', { class: 'arow__cov' + (cov.done === cov.total ? ' is-full' : '') },
         [I.status(cov.done === cov.total ? 'studied' : cov.done ? 'studying' : 'pending', 12),
           el('span', { text: cov.done + '/' + cov.total + (cov.whole ? ' temas (todo el temario)' : ' temas') + ' estudiados' })]) : null
@@ -141,7 +175,8 @@
       el('button', { type: 'button', class: 'arow__main', 'data-focus-key': 'assess-' + a.id, on: { click: function () { openForm(a.id); } } }, [
         el('span', { class: 'arow__title' }, [
           el('span', { class: 'arow__name', text: a.title }),
-          ui.badge(U.nameOf(U.ASSESSMENT_TYPES, a.type), exam ? 'accent' : 'info')
+          ui.badge(U.nameOf(U.ASSESSMENT_TYPES, a.type), exam ? 'accent' : 'info'),
+          a.group ? ui.badge('En grupo', 'neutral') : null
         ]),
         meta.length ? el('span', { class: 'arow__meta' }, meta) : null
       ]),
@@ -225,7 +260,7 @@
         actions: [ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
       });
 
-      const filter = el('div', { class: 'seg seg--tabs', role: 'tablist' }, [['all', 'Todas'], ['exam', 'Exámenes'], ['task', 'Entregas y prácticas']].map(function (x) {
+      const filter = el('div', { class: 'seg seg--tabs', role: 'tablist' }, [['all', 'Todas'], ['exam', 'Exámenes'], ['task', 'Trabajos y prácticas']].map(function (x) {
         return el('button', {
           type: 'button', role: 'tab', class: 'seg__btn' + (viewState.filter === x[0] ? ' is-on' : ''), 'aria-selected': String(viewState.filter === x[0]),
           on: { click: function () { viewState.filter = x[0]; UOS.router.refresh(); } }
@@ -262,13 +297,11 @@
         actions: [ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: add })]
       }));
     }
-    const g = C.grades(s.id);
+    const g = UOS.feature.grades.summary(s.id);
     return el('div', { class: 'stack' }, [
       el('div', { class: 'toolbar' }, [
-        g ? el('span', { class: 'toolbar__note' }, [I.get('award', 15), el('span', {
-          text: (g.weighted ? 'Media ponderada ' : 'Media ') + U.fmtNum(g.avg, 2) + ' · ' + U.plural(g.count, 'nota', 'notas') +
-            (g.weightCovered != null ? ' · ' + U.fmtNum(g.weightCovered) + ' % del peso calificado' : '')
-        })]) : null,
+        g ? el('a', { class: 'toolbar__note', href: UOS.router.subjectHref(s.id, 'notas'), title: 'Ver notas y calculadora' },
+          [I.get('award', 15), el('span', { text: U.fmtNum(g.value, 2) + ' · ' + g.detail })]) : null,
         el('span', { class: 'toolbar__spacer' }),
         ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: add })
       ]),

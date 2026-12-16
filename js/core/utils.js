@@ -9,8 +9,8 @@ UOS.utils = (function () {
   /* La versión va en tres sitios que deben coincidir: aquí, CACHE en sw.js y
      data-build en index.html. Cambiar CACHE es lo que obliga al móvil a
      descargar la versión nueva. */
-  const VERSION = '1.1.1';
-  const BUILD_DATE = '2026-12-14';
+  const VERSION = '1.2.0';
+  const BUILD_DATE = '2026-12-16';
   const CACHE_PREFIX = 'university-os-v';
   // Solo el tema va en localStorage: hay que leerlo antes de pintar.
   const THEME_KEY = 'universityOS.theme';
@@ -239,7 +239,7 @@ UOS.utils = (function () {
   const ASSESSMENT_TYPES = [
     { id: 'exam', name: 'Examen', group: 'exam' },
     { id: 'partial', name: 'Parcial', group: 'exam' },
-    { id: 'assignment', name: 'Entrega', group: 'task' },
+    { id: 'assignment', name: 'Trabajo o entrega', group: 'task' },
     { id: 'lab', name: 'Práctica', group: 'task' },
     { id: 'presentation', name: 'Presentación', group: 'task' },
     { id: 'other', name: 'Otro', group: 'task' }
