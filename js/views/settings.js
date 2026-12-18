@@ -148,9 +148,10 @@
           : ' (la lista; el contenido solo si ya está en este dispositivo)'),
         U.plural(c.notes, 'apunte', 'apuntes'), U.plural(c.assessments, 'evaluación', 'evaluaciones'),
         c.sessions ? U.plural(c.sessions, 'sesión de estudio', 'sesiones de estudio') : '',
-        c.events ? U.plural(c.events, 'evento del calendario', 'eventos del calendario') : ''
+        c.events ? U.plural(c.events, 'evento del calendario', 'eventos del calendario') : '',
+        c.records ? U.plural(c.records, 'asignatura del expediente', 'asignaturas del expediente') : ''
       ].filter(Boolean),
-      note: now.subjects ? 'Ahora tienes ' + U.plural(now.subjects, 'asignatura', 'asignaturas') + ' en este dispositivo: si no tienes copia de ellas, guárdala antes.' : '',
+      note: now.subjects ? 'Ahora tienes ' + U.plural(now.subjects, 'asignatura', 'asignaturas') + ' en este dispositivo: si no tienes copia de ellas, guárdala antes. Para juntar los datos de dos dispositivos sin perder nada, usa «Combinar archivo» en «Móvil y ordenador».' : '',
       confirmLabel: 'Reemplazar mis datos', danger: true
     });
     if (!ok) return;
@@ -170,6 +171,70 @@
     ui.toast('Copia importada' + (restored ? ' con ' + U.plural(restored, 'documento', 'documentos') : '') +
       (missing ? '. ' + U.plural(missing, 'documento necesita', 'documentos necesitan') + ' volver a subir su archivo' + (failed ? ' (' + failed + ' no se pudieron leer del .zip)' : '') + '.' : ''),
       { type: missing ? null : 'success', duration: missing ? 8000 : 0 });
+  }
+
+  /* ── Varios dispositivos: combinar una copia sin reemplazar ── */
+
+  const COL_NAMES = {
+    subjects: ['Asignaturas', 'f'], units: ['Temas', 'm'], documents: ['Documentos (la lista)', 'm'], notes: ['Apuntes', 'm'],
+    assessments: ['Evaluaciones', 'f'], sessions: ['Sesiones de estudio', 'f'], events: ['Eventos del calendario', 'm'], records: ['Expediente', 'f']
+  };
+  const adj = function (n, g, root) { return n + ' ' + root + (g === 'f' ? 'a' : 'o') + (n === 1 ? '' : 's'); };
+
+  function mergeLines(stats) {
+    const lines = [];
+    Object.keys(COL_NAMES).forEach(function (c) {
+      const s = stats.byCol[c], g = COL_NAMES[c][1];
+      if (!s) return;
+      const bits = [];
+      if (s.added) bits.push(adj(s.added, g, 'nuev'));
+      if (s.updated) bits.push(adj(s.updated, g, 'actualizad'));
+      if (s.removed) bits.push(adj(s.removed, g, 'borrad'));
+      if (bits.length) lines.push(COL_NAMES[c][0] + ': ' + bits.join(', '));
+    });
+    if (stats.settings) lines.push('Ajustes (perfil, carrera, horas de estudio): los del otro dispositivo, que son más recientes');
+    return lines;
+  }
+
+  async function mergeCopy() {
+    const files = await ui.pickFiles({ multiple: false, accept: '.json,.txt,.zip,application/json,text/plain,application/zip' });
+    if (!files.length) return;
+    const file = files[0];
+    const isZip = /\.zip$/i.test(file.name) || /zip/.test(file.type);
+    let parsed;
+    try { parsed = isZip ? await readZip(file) : S.parseBackup(await file.text()); } catch (err) { ui.toast(err.message, { type: 'error' }); return; }
+    const plan = S.planMerge(parsed);
+    const lines = mergeLines(plan.stats);
+    // De una copia completa, el contenido de los documentos que aquí no está.
+    const fileIds = new Set(Array.from(plan.state.documents.values()).map(function (d) { return d.fileId; }));
+    const filesIn = isZip ? parsed.zipFiles.filter(function (z) { return fileIds.has(z.fileId) && !S.hasFile(z.fileId); }) : [];
+    if (filesIn.length) lines.push('Contenido de ' + U.plural(filesIn.length, 'documento', 'documentos') + ' que aquí no estaba');
+    if (!lines.length) {
+      S.updateSettings({ lastSyncAt: Date.now() });
+      ui.toast('Los dos dispositivos ya tenían lo mismo: no hay nada que combinar.', { type: 'success' });
+      return;
+    }
+    const when = parsed.exportedAt && !isNaN(Date.parse(parsed.exportedAt)) ? U.fmtStamp(Date.parse(parsed.exportedAt)) : '';
+    const ok = await ui.confirm({
+      title: 'Combinar con otro dispositivo',
+      message: 'Se juntará lo de este archivo' + (when ? ' (' + when + ')' : '') + ' con lo de aquí. De cada cosa se queda la versión cambiada más tarde. Cambiará:',
+      details: lines,
+      note: plan.stats.removed ? 'Lo que se borra es lo que borraste en el otro dispositivo.' : '',
+      confirmLabel: 'Combinar'
+    });
+    if (!ok) return;
+    const stats = await S.mergeData(parsed);
+    if (!stats) return;
+    let restored = 0;
+    for (const z of filesIn) {
+      if (!S.documents().some(function (d) { return d.fileId === z.fileId; })) continue;
+      try { restored += await S.putFiles([{ fileId: z.fileId, blob: new Blob([await z.entry.blob()], { type: z.mime || '' }) }]); } catch (err) { /* se queda como «falta el archivo» */ }
+    }
+    ui.toast('Combinado' + (restored ? ', con ' + U.plural(restored, 'documento', 'documentos') : '') +
+      '. Para que el otro dispositivo quede igual, pásale ahora un archivo de aquí y combínalo allí.', {
+      type: 'success', duration: 10000,
+      action: { label: isTouch() ? 'Compartir archivo' : 'Descargar archivo', onClick: saveCopy }
+    });
   }
 
   function lastBackupText(st) {
@@ -197,7 +262,7 @@
       title: 'Borrar todos los datos', size: 'sm',
       body: el('div', { class: 'stack' }, [
         el('p', { text: 'Se borrarán ' + U.plural(c.subjects, 'asignatura', 'asignaturas') + ', ' + U.plural(c.documents, 'documento', 'documentos') +
-          ' (' + U.fmtBytes(c.bytes) + '), apuntes, evaluaciones y ajustes de este navegador. No se puede deshacer.' }),
+          ' (' + U.fmtBytes(c.bytes) + '), apuntes, evaluaciones, el expediente y los ajustes de este navegador. No se puede deshacer.' }),
         form.node
       ]),
       actions: [{ label: 'Cancelar', kind: 'ghost' }, { label: 'Borrar todo', kind: 'danger', primary: true, onClick: go }]
@@ -287,15 +352,80 @@
     },
     {
       id: 'apariencia', title: 'Apariencia', icon: 'sun', tone: 'amber',
-      summary: function (st) { return 'Tema ' + themeName(st.theme).toLowerCase() + (st.theme === 'auto' ? ' (ahora ' + (ui.resolvedTheme('auto') === 'dark' ? 'oscuro' : 'claro') + ')' : ''); },
+      summary: function (st) {
+        return 'Tema ' + themeName(st.theme).toLowerCase() + (st.theme === 'auto' ? ' (ahora ' + (ui.resolvedTheme('auto') === 'dark' ? 'oscuro' : 'claro') + ')' : '') +
+          ' · ' + U.nameOf(U.ACCENTS, st.look.accent).toLowerCase() + ' · letra ' + U.nameOf(U.TEXT_SIZES, st.look.text).toLowerCase();
+      },
       body: function (st) {
-        return el('div', { class: 'theme-picker', role: 'radiogroup', 'aria-label': 'Tema' }, [['auto', 'monitor'], ['light', 'sun'], ['dark', 'moon']].map(function (x) {
+        const look = function (patch) { S.updateSettings({ look: Object.assign({}, S.settings().look, patch) }); };
+        const theme = el('div', { class: 'theme-picker', role: 'radiogroup', 'aria-label': 'Tema' }, [['auto', 'monitor'], ['light', 'sun'], ['dark', 'moon']].map(function (x) {
           const on = st.theme === x[0];
           return el('button', {
             type: 'button', role: 'radio', 'aria-checked': String(on), class: 'theme-picker__btn' + (on ? ' is-on' : ''), 'data-focus-key': 'theme-' + x[0],
             on: { click: function () { S.updateSettings({ theme: x[0] }); ui.applyTheme(x[0]); } }
           }, [el('span', { class: 'theme-picker__swatch theme-picker__swatch--' + x[0] }), I.get(x[1], 16), el('span', { text: themeName(x[0]) })]);
         }));
+        const accents = el('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Color principal' }, U.ACCENTS.map(function (c) {
+          const r = el('input', { type: 'radio', name: 'look-accent', value: c.id, checked: st.look.accent === c.id, 'aria-label': c.name, 'data-focus-key': 'accent-' + c.id });
+          r.addEventListener('change', function () { look({ accent: c.id }); });
+          return el('label', { class: 'swatch', title: c.name, style: { '--c': c.hex } }, [r, el('span', { class: 'swatch__dot' }, I.get('check', 14))]);
+        }));
+        const seg = function (name, list, value, onPick) {
+          return el('div', { class: 'seg', role: 'radiogroup' }, list.map(function (o) {
+            const r = el('input', { type: 'radio', name: name, value: o.id, checked: value === o.id, 'data-focus-key': name + '-' + o.id });
+            r.addEventListener('change', function () { onPick(o.id); });
+            return el('label', { class: 'seg__item' }, [r, el('span', { text: o.name })]);
+          }));
+        };
+        const field = function (label, control, hint) {
+          return el('div', { class: 'field' }, [el('span', { class: 'field__label', text: label }), control, hint ? el('p', { class: 'field__hint', text: hint }) : null]);
+        };
+        // Barra inferior del móvil: 4 botones a elegir; si se elige uno que ya está, se cambian de sitio.
+        const tabs = st.tabbar;
+        const tabSelects = el('div', { class: 'tabcfg' }, tabs.map(function (id, i) {
+          const sel = el('select', { class: 'input select', 'aria-label': 'Botón ' + (i + 1), 'data-focus-key': 'tab-' + i },
+            U.NAV_ITEMS.map(function (o) { return el('option', { value: o.id, text: o.name }); }));
+          sel.value = id;
+          sel.addEventListener('change', function () {
+            const next = tabs.slice();
+            const j = next.indexOf(sel.value);
+            if (j > -1) next[j] = next[i];
+            next[i] = sel.value;
+            S.updateSettings({ tabbar: next });
+          });
+          return sel;
+        }).concat([el('span', { class: 'tabcfg__fixed', text: 'Ajustes' })]));
+        return el('div', { class: 'stack' }, [
+          field('Tema', theme),
+          field('Color principal', accents, 'El de los botones, los enlaces y lo marcado. Los colores de las asignaturas no cambian.'),
+          field('Tamaño de letra', seg('look-text', U.TEXT_SIZES, st.look.text, function (v) { look({ text: v }); })),
+          field('Densidad', seg('look-density', U.DENSITIES, st.look.density, function (v) { look({ density: v }); }), 'Compacta: menos espacio entre tarjetas y filas, para ver más de un vistazo.'),
+          field('Barra inferior del móvil', tabSelects, 'Elige los cuatro botones de abajo y su orden. Ajustes va siempre el último.'),
+          field('Inicio', el('div', null, ui.button('Personalizar el inicio', { icon: 'home', onClick: function () { UOS.feature.dashboard.openCustomize(); } })),
+            'Qué tarjetas salen en el inicio y en qué orden.'),
+          el('p', { class: 'small muted', text: 'El aspecto es de este dispositivo: no cambia al combinar con el otro.' })
+        ]);
+      }
+    },
+    {
+      id: 'cronometro', title: 'Cronómetro', icon: 'stopwatch', tone: 'amber',
+      summary: function (st) { const p = st.pomodoro; return p.on ? 'Por bloques: ' + p.work + ' min y ' + p.rest + ' de descanso' : 'Cuenta seguido, sin bloques'; },
+      body: function (st) {
+        const p = st.pomodoro;
+        const set = function (patch) { S.updateSettings({ pomodoro: Object.assign({}, S.settings().pomodoro, patch) }); };
+        const on = el('input', { type: 'checkbox', checked: p.on, 'data-focus-key': 'pomo-on' });
+        on.addEventListener('change', function () { set({ on: on.checked }); });
+        const num = function (key, label, min, max) {
+          const i = el('input', { class: 'input', type: 'number', min: min, max: max, step: 1, inputmode: 'numeric', value: String(p[key]), 'data-focus-key': 'pomo-' + key });
+          i.addEventListener('change', function () { const patch = {}; patch[key] = i.value === '' ? null : Number(i.value); set(patch); });
+          return el('label', { class: 'field field--third' }, [el('span', { class: 'field__label', text: label }), i]);
+        };
+        return el('div', { class: 'stack' }, [
+          el('p', { class: 'muted', text: 'Por bloques (técnica pomodoro): avisa con un sonido al terminar cada bloque, se para mientras descansas y te avisa para seguir. Solo cuenta el tiempo de los bloques.' }),
+          el('label', { class: 'toggle' }, [on, el('span', { class: 'toggle__track' }), el('span', { class: 'toggle__label', text: 'Estudiar por bloques' })]),
+          el('div', { class: 'form' }, [num('work', 'Bloque (min)', 5, 120), num('rest', 'Descanso (min)', 1, 60), num('longRest', 'Descanso largo (min)', 0, 60)]),
+          el('p', { class: 'small muted', text: 'El descanso largo toca cada 4 bloques (0: sin descanso largo). Los cambios valen para las sesiones que empieces a partir de ahora; también se puede elegir al empezar. En el móvil, con la pantalla apagada, el aviso llega al volver a la app y el cronómetro cuenta solo hasta el final del bloque.' })
+        ]);
       }
     },
     {
@@ -308,7 +438,7 @@
         every.value = String(st.backupEveryDays);
         every.addEventListener('change', function () { S.updateSettings({ backupEveryDays: Number(every.value) }); });
         return el('div', { class: 'stack' }, [
-          el('p', { class: 'muted', text: 'Tus datos solo existen en este navegador: el PC y el móvil no se sincronizan. La copia guarda asignaturas, temas, apuntes, evaluaciones, sesiones de estudio, eventos y ajustes, y la lista de documentos (sin su contenido: es ligera y se puede hacer a menudo).' }),
+          el('p', { class: 'muted', text: 'Tus datos solo existen en este navegador (para tener lo mismo en el móvil y en el ordenador, mira «Móvil y ordenador»). La copia guarda asignaturas, temas, apuntes, evaluaciones, sesiones de estudio, eventos y ajustes, y la lista de documentos (sin su contenido: es ligera y se puede hacer a menudo).' }),
           el('div', { class: 'btn-row' }, [
             ui.button(isTouch() ? 'Compartir copia' : 'Descargar copia', { kind: 'primary', icon: isTouch() ? 'upload' : 'download', onClick: saveCopy }),
             ui.button('Importar copia', { icon: 'upload', onClick: importCopy })
@@ -324,6 +454,27 @@
           ]),
           el('label', { class: 'field field--inline' }, [el('span', { class: 'field__label', text: 'Recordarme guardar una copia' }), every]),
           el('p', { class: 'small muted', text: lastBackupText(st) + (st.lastBackupAt ? ' (' + U.fmtStamp(st.lastBackupAt) + ')' : '') + '.' })
+        ]);
+      }
+    },
+    {
+      id: 'dispositivos', title: 'Móvil y ordenador', icon: 'monitor', tone: 'indigo',
+      summary: function (st) { return st.lastSyncAt ? 'Última combinación ' + U.relTime(st.lastSyncAt) : 'Tener lo mismo en los dos, sin reemplazar nada'; },
+      body: function (st) {
+        const label = isTouch() ? 'Compartir archivo' : 'Descargar archivo';
+        return el('div', { class: 'stack' }, [
+          el('p', { class: 'muted', text: 'Cada dispositivo guarda sus datos en su navegador. Para tener lo mismo en los dos, pasa un archivo de uno a otro (Drive, correo, cable…) y combínalo: se juntan los cambios de los dos, también lo borrado, y de cada cosa se queda la versión más reciente. No pasa por ningún servidor.' }),
+          el('ol', { class: 'sync-steps' }, [
+            el('li', { text: 'Donde hiciste cambios: «' + label + '».' }),
+            el('li', { text: 'En el otro dispositivo: «Combinar archivo» y elige ese archivo.' }),
+            el('li', { text: 'Si también cambiaste cosas en el otro, haz lo mismo al revés.' })
+          ]),
+          el('div', { class: 'btn-row' }, [
+            ui.button(label, { kind: 'primary', icon: isTouch() ? 'upload' : 'download', onClick: saveCopy }),
+            ui.button('Combinar archivo', { icon: 'refresh', onClick: mergeCopy })
+          ]),
+          el('p', { class: 'small muted', text: 'Viajan tus datos y la lista de documentos, no su contenido: un documento subido en el otro dispositivo aparece aquí como «falta el archivo» hasta que lo subas aquí o combines una copia completa (.zip). Si creaste la misma asignatura por separado en los dos, saldrá dos veces: borra la que sobre.' }),
+          st.lastSyncAt ? el('p', { class: 'small muted', text: 'Última combinación: ' + U.fmtStamp(st.lastSyncAt) + '.' }) : null
         ]);
       }
     },
@@ -370,6 +521,7 @@
         const box = el('div', { class: 'stack' }, [
           el('p', { class: 'muted', text: 'University OS no tiene servidor, cuentas ni analítica: tus datos y documentos no salen de este navegador. Ningún indicador se inventa: el progreso y las medias salen solo de lo que registras.' }),
           el('div', { class: 'version-row' }, [el('span', { text: 'Versión' }), el('span', { class: 'version-row__val', 'data-k': 'cache', text: 'Comprobando…' })]),
+          ui.link('#/novedades', [I.get('list', 15), el('span', { text: 'Registro de cambios desde la primera versión' })], 'btn btn--secondary btn--sm'),
           el('p', { class: 'small persist', 'data-k': 'hint', 'data-state': 'risk', hidden: true })
         ]);
         setTimeout(function () { fillVersion(box); }, 0);
@@ -439,5 +591,5 @@
   };
 
   UOS.feature = UOS.feature || {};
-  UOS.feature.settings = { saveCopy: saveCopy, saveFullCopy: saveFullCopy, importCopy: importCopy };
+  UOS.feature.settings = { saveCopy: saveCopy, saveFullCopy: saveFullCopy, importCopy: importCopy, mergeCopy: mergeCopy };
 })();

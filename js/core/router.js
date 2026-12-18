@@ -11,9 +11,13 @@ UOS.router = (function () {
     { re: /^asignaturas$/, view: 'subjects', keys: [] },
     { re: /^asignaturas\/([^/]+)(?:\/([a-z]+))?$/, view: 'subject', keys: ['id', 'tab'] },
     { re: /^evaluaciones$/, view: 'assessments', keys: [] },
+    { re: /^expediente$/, view: 'transcript', keys: [] },
     { re: /^calendario(?:\/(\d{4}-\d{2}))?$/, view: 'calendar', keys: ['month'] },
     { re: /^calendario\/semana(?:\/(\d{4}-\d{2}-\d{2}))?$/, view: 'calendarWeek', keys: ['date'] },
-    { re: /^ajustes$/, view: 'settings', keys: [] }
+    { re: /^ajustes$/, view: 'settings', keys: [] },
+    { re: /^novedades$/, view: 'changelog', keys: [] },
+    { re: /^plan$/, view: 'plan', keys: [] },
+    { re: /^rendimiento$/, view: 'performance', keys: [] }
   ];
 
   let container = null;

@@ -9,11 +9,12 @@ UOS.utils = (function () {
   /* La versión va en tres sitios que deben coincidir: aquí, CACHE en sw.js y
      data-build en index.html. Cambiar CACHE es lo que obliga al móvil a
      descargar la versión nueva. */
-  const VERSION = '1.2.0';
-  const BUILD_DATE = '2026-12-16';
+  const VERSION = '1.8.0';
+  const BUILD_DATE = '2026-12-17';
   const CACHE_PREFIX = 'university-os-v';
-  // Solo el tema va en localStorage: hay que leerlo antes de pintar.
+  // Solo el tema y el aspecto van en localStorage: hay que leerlos antes de pintar.
   const THEME_KEY = 'universityOS.theme';
+  const LOOK_KEY = 'universityOS.look';     // color, letra y densidad: boot-theme.js los pone antes de pintar
 
   /* ── Identificadores ─────────────────────────────────────── */
 
@@ -155,6 +156,33 @@ UOS.utils = (function () {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   }
 
+  /** Como norm, pero letra a letra: mide lo mismo que el original, así una
+      posición encontrada en el resultado sirve para cortar el texto original. */
+  function fold(s) {
+    return String(s || '').replace(/[^\u0000-@[-\u007f]/g, function (c) {
+      const n = c.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      return n.length === 1 ? n : c;
+    });
+  }
+
+  /** Texto con las palabras buscadas marcadas (<mark>), como nodos: nunca HTML. */
+  function markText(text, words, max) {
+    const f = fold(text), out = [];
+    const ws = (words || []).filter(Boolean);
+    let pos = 0, marks = 0;
+    while (ws.length && marks < (max || 300)) {
+      let at = -1, len = 0;
+      ws.forEach(function (w) { const i = f.indexOf(w, pos); if (i > -1 && (at < 0 || i < at || (i === at && w.length > len))) { at = i; len = w.length; } });
+      if (at < 0) break;
+      if (at > pos) out.push(document.createTextNode(text.slice(pos, at)));
+      out.push(el('mark', { text: text.slice(at, at + len) }));
+      pos = at + len;
+      marks++;
+    }
+    if (pos < text.length) out.push(document.createTextNode(text.slice(pos)));
+    return out;
+  }
+
   /* ── DOM ─────────────────────────────────────────────────── */
 
   const BOOL_PROPS = ['hidden', 'disabled', 'checked', 'selected', 'required', 'readOnly', 'multiple', 'autofocus'];
@@ -235,6 +263,14 @@ UOS.utils = (function () {
     { id: 'studied', name: 'Estudiado' },
     { id: 'reviewed', name: 'Repasado' }
   ];
+  // Autoevaluación: la pone el usuario. La app no la calcula ni la deduce de nada.
+  const CONF_LEVELS = [
+    { id: 1, name: 'No lo entiendo' },
+    { id: 2, name: 'Con muchas dudas' },
+    { id: 3, name: 'Más o menos' },
+    { id: 4, name: 'Bien' },
+    { id: 5, name: 'Muy seguro' }
+  ];
 
   const ASSESSMENT_TYPES = [
     { id: 'exam', name: 'Examen', group: 'exam' },
@@ -254,6 +290,82 @@ UOS.utils = (function () {
     { id: 'bibliografia', name: 'Bibliografía' },
     { id: 'otro', name: 'Otros' }
   ];
+
+  // Expediente: carácter de la asignatura y convocatoria en la que se aprobó.
+  const RECORD_TYPES = [
+    { id: '', name: 'Sin indicar' },
+    { id: 'basic', name: 'Formación básica' },
+    { id: 'mandatory', name: 'Obligatoria' },
+    { id: 'optional', name: 'Optativa' },
+    { id: 'internship', name: 'Prácticas externas' },
+    { id: 'thesis', name: 'Trabajo de fin de grado' },
+    { id: 'other', name: 'Otra' }
+  ];
+  const CALLS = [
+    { id: '', name: 'Sin indicar' },
+    { id: 'ord', name: 'Ordinaria' },
+    { id: 'extra', name: 'Extraordinaria' }
+  ];
+
+  /* Aspecto (Ajustes → Apariencia). Los colores de verdad están en tokens.css
+     (claro y oscuro); hex es solo para la muestra. */
+  const ACCENTS = [
+    { id: 'indigo', name: 'Índigo', hex: '#5b5fd9' },
+    { id: 'blue', name: 'Azul', hex: '#2563eb' },
+    { id: 'teal', name: 'Turquesa', hex: '#0f766e' },
+    { id: 'green', name: 'Verde', hex: '#15803d' },
+    { id: 'orange', name: 'Naranja', hex: '#c2410c' },
+    { id: 'pink', name: 'Rosa', hex: '#be185d' },
+    { id: 'violet', name: 'Violeta', hex: '#7c3aed' },
+    { id: 'graphite', name: 'Grafito', hex: '#3f3f46' }
+  ];
+  const TEXT_SIZES = [
+    { id: 'small', name: 'Pequeña' }, { id: 'normal', name: 'Normal' }, { id: 'large', name: 'Grande' }, { id: 'xlarge', name: 'Muy grande' }
+  ];
+  const DENSITIES = [{ id: 'comfy', name: 'Cómoda' }, { id: 'compact', name: 'Compacta' }];
+
+  /** Lo que puede ir en la barra inferior del móvil (Ajustes va siempre al final). */
+  const NAV_ITEMS = [
+    { id: 'dashboard', name: 'Inicio', icon: 'home', href: '#/' },
+    { id: 'subjects', name: 'Asignaturas', icon: 'book', href: '#/asignaturas' },
+    { id: 'calendar', name: 'Calendario', icon: 'calendar', href: '#/calendario' },
+    { id: 'assessments', name: 'Evaluaciones', icon: 'exam', href: '#/evaluaciones' },
+    { id: 'plan', name: 'Plan', icon: 'target', href: '#/plan' },
+    { id: 'performance', name: 'Rendimiento', icon: 'layers', href: '#/rendimiento' },
+    { id: 'transcript', name: 'Expediente', icon: 'cap', href: '#/expediente' },
+    { id: 'search', name: 'Buscar', icon: 'search', href: null }
+  ];
+  const TABBAR_DEFAULT = ['dashboard', 'subjects', 'calendar', 'assessments'];
+
+  /** Tarjetas del inicio, en su orden de siempre (col: columna en pantallas anchas). */
+  const DASH_CARDS = [
+    { id: 'stats', name: 'Cifras de arriba', col: 'top' },
+    { id: 'nextExam', name: 'Próximo examen', col: 'main' },
+    { id: 'today', name: 'Para hoy', col: 'main' },
+    { id: 'queue', name: 'Qué estudiar ahora', col: 'side' },
+    { id: 'upcoming', name: 'Próximas fechas', col: 'main' },
+    { id: 'week', name: 'Estudio esta semana', col: 'main' },
+    { id: 'progress', name: 'Progreso por asignatura', col: 'main' },
+    { id: 'attendance', name: 'Asistencia', col: 'side' },
+    { id: 'weak', name: 'Puntos débiles', col: 'side' },
+    { id: 'goals', name: 'Objetivo semanal', col: 'side' },
+    { id: 'grades', name: 'Calificaciones', col: 'side' }
+  ];
+
+  /** Curso académico «2024-25». Acepta 2024/25, 2024-2025 o 2024 - 25; si no lo es, ''. */
+  function academicYear(v) {
+    const m = /^\s*((?:19|20)\d{2})\s*[-/]\s*((?:19|20)?\d{2})\s*$/.exec(String(v == null ? '' : v));
+    if (!m) return '';
+    const a = Number(m[1]), b = m[2].slice(-2);
+    return String((a + 1) % 100).padStart(2, '0') === b ? a + '-' + b : '';
+  }
+  /** El curso siguiente: 2026-27 → 2027-28 ('' si no es un curso). */
+  function nextYear(v) {
+    const y = academicYear(v);
+    if (!y) return '';
+    const a = Number(y.slice(0, 4)) + 1;
+    return a + '-' + String((a + 1) % 100).padStart(2, '0');
+  }
 
   const EVENT_KINDS = [
     { id: 'class', name: 'Clase' },
@@ -310,9 +422,11 @@ UOS.utils = (function () {
     MONTHS, MONTHS_SHORT, WEEKDAYS, WEEK_LETTERS, WEEK_SHORT,
     toKey, todayKey, isKey, fromKey, addDays, daysBetween, daysFromToday, relDay, fmtDate, relTime, fmtStamp, greeting,
     weekStart, isTime, timeOf, fmtMinutes, fmtHours, fmtClock,
-    fmtNum, fmtBytes, plural, pct, norm,
+    fmtNum, fmtBytes, plural, pct, norm, fold, markText,
     el, append, clear, debounce,
-    SUBJECT_COLORS, SEMESTERS, UNIT_STATUS, ASSESSMENT_TYPES, DOC_CATEGORIES, EVENT_KINDS, KIND_LABEL,
+    SUBJECT_COLORS, SEMESTERS, UNIT_STATUS, CONF_LEVELS, ASSESSMENT_TYPES, DOC_CATEGORIES, EVENT_KINDS, KIND_LABEL,
+    RECORD_TYPES, CALLS, academicYear, nextYear,
+    ACCENTS, TEXT_SIZES, DENSITIES, NAV_ITEMS, TABBAR_DEFAULT, DASH_CARDS, LOOK_KEY,
     byId, nameOf, colorHex, fileExt, fileKind, guessCategory
   };
 })();

@@ -63,16 +63,76 @@
     }).then(function (ok) { if (ok) replace(d.id); });
   }
 
-  async function openViewer(id) {
+  /**
+   * Word, PowerPoint, Excel…: el texto sacado del archivo (sin formato ni imágenes),
+   * con un buscador dentro. Las palabras de find salen marcadas y se va a la primera.
+   */
+  function textView(t, find) {
+    const box = el('div', { class: 'doctext__body' });
+    const count = el('span', { class: 'doctext__count muted', 'aria-live': 'polite' });
+    let marks = [], cur = -1;
+    const input = el('input', { type: 'search', class: 'input input--sm doctext__find', placeholder: 'Buscar en este documento', 'aria-label': 'Buscar en este documento', value: find || '' });
+
+    function go(i) {
+      if (!marks.length) return;
+      if (cur > -1 && marks[cur]) marks[cur].classList.remove('is-current');
+      cur = (i + marks.length) % marks.length;
+      marks[cur].classList.add('is-current');
+      marks[cur].scrollIntoView({ block: 'center' });
+      count.textContent = (cur + 1) + ' de ' + marks.length + (marks.length >= 300 ? '+' : '');
+    }
+    function paint(scroll) {
+      const words = U.norm(input.value.trim()).split(/\s+/).filter(Boolean);
+      U.clear(box);
+      const parts = t.parts && t.parts.length ? t.parts : [{ label: '', start: 0 }];
+      let left = 300;
+      parts.forEach(function (p, i) {
+        const end = i + 1 < parts.length ? parts[i + 1].start : t.text.length;
+        const nodes = U.markText(t.text.slice(p.start, end).trim(), words, left);
+        left -= nodes.filter(function (n) { return n.nodeName === 'MARK'; }).length;
+        box.appendChild(el('section', { class: 'doctext__part' }, [
+          p.label ? el('h3', { class: 'doctext__label', text: p.label }) : null,
+          el('div', { class: 'doctext__text' }, nodes)
+        ]));
+      });
+      marks = Array.prototype.slice.call(box.querySelectorAll('mark'));
+      cur = -1;
+      count.textContent = words.length ? (marks.length ? marks.length + (marks.length >= 300 ? '+' : '') + ' en el documento' : 'No aparece') : '';
+      if (scroll && marks.length) requestAnimationFrame(function () { go(0); });
+    }
+    const later = U.debounce(function () { paint(true); }, 250);
+    input.addEventListener('input', later);
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); later.flush(); go(ev.shiftKey ? cur - 1 : cur + 1); }
+    });
+    paint(!!find);
+    return el('div', { class: 'doctext' }, [
+      el('div', { class: 'doctext__bar' }, [
+        input, count,
+        ui.iconButton('chevronUp', 'Anterior', function () { go(cur - 1); }, { size: 'sm' }),
+        ui.iconButton('chevronDown', 'Siguiente', function () { go(cur + 1); }, { size: 'sm' })
+      ]),
+      el('p', { class: 'doctext__note muted', text: (t.parts && t.parts.length ? 'Solo el texto de cada diapositiva' : 'Solo el texto') + ', sin formato ni imágenes. Para verlo tal cual, descárgalo.' }),
+      box
+    ]);
+  }
+
+  async function openViewer(id, opts) {
+    const o = opts || {};
     const d = S.document(id);
     if (!d) return;
     const blob = await blobOf(d);
     if (!blob) { offerReupload(d); return; }
     const kind = U.fileKind(d.name, d.mime);
     const url = URL.createObjectURL(blob);
-    let content;
+    let content, bodyKind = kind;
+    const office = (kind === 'doc' || kind === 'slides' || kind === 'sheet') && UOS.extract.kindOf(d.name, d.mime);
+    const t = office ? await UOS.extract.textFor(d, blob) : null;
 
-    if (kind === 'pdf' && !isTouch()) {
+    if (t && t.text) {
+      content = textView(t, o.find);
+      bodyKind = 'textdoc';
+    } else if (kind === 'pdf' && !isTouch()) {
       content = el('iframe', { class: 'viewer__frame', src: url, title: d.name });
     } else if (kind === 'image') {
       content = el('img', { class: 'viewer__img', src: url, alt: d.name });
@@ -86,7 +146,8 @@
       const reason = kind === 'pdf'
         ? 'En el móvil, el navegador no muestra PDFs dentro de una página. Ábrelo con el visor de PDF del teléfono.'
         : kind === 'slides' || kind === 'doc' || kind === 'sheet'
-          ? 'Los navegadores no pueden mostrar archivos de Office sin enviarlos a un servicio externo, y aquí nada sale de tu dispositivo. Descárgalo para abrirlo con PowerPoint, Word o Excel.'
+          ? (t && t.error ? t.error + ' ' : office && t ? 'No tiene texto que mostrar (¿solo imágenes?). ' : '') +
+            'Los navegadores no pueden mostrar archivos de Office sin enviarlos a un servicio externo, y aquí nada sale de tu dispositivo. Descárgalo para abrirlo con PowerPoint, Word o Excel.'
           : 'Este tipo de archivo no se puede mostrar en el navegador. Descárgalo para abrirlo con su aplicación.';
       content = ui.empty({
         icon: kind === 'slides' ? 'slides' : 'file',
@@ -105,7 +166,7 @@
       subtitle: [U.KIND_LABEL[kind], U.fmtBytes(d.size), unit ? unit.title : ''].filter(Boolean).join(' · '),
       size: 'xl',
       className: 'viewer',
-      body: el('div', { class: 'viewer__body viewer__body--' + kind }, content),
+      body: el('div', { class: 'viewer__body viewer__body--' + bodyKind }, content),
       headExtra: el('div', { class: 'viewer__tools' }, [
         // Solo lo que el navegador sabe mostrar; un .pptx en otra pestaña solo se descargaría.
         ['pdf', 'image', 'video', 'audio', 'text'].indexOf(kind) > -1

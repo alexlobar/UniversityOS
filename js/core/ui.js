@@ -34,6 +34,15 @@ UOS.ui = (function () {
     if (meta) meta.setAttribute('content', t === 'dark' ? '#0d0e11' : '#fbfbfa');
     try { localStorage.setItem(U.THEME_KEY, pref || 'auto'); } catch (e) { /* bloqueado: no pasa nada */ }
   }
+  /** Color principal, tamaño de letra y densidad (atributos en <html>; tokens.css hace el resto). */
+  function applyLook(look) {
+    const l = look || {};
+    const root = document.documentElement;
+    root.setAttribute('data-accent', l.accent || 'indigo');
+    root.setAttribute('data-text', l.text || 'normal');
+    root.setAttribute('data-density', l.density || 'comfy');
+    try { localStorage.setItem(U.LOOK_KEY, JSON.stringify({ accent: l.accent, text: l.text, density: l.density })); } catch (e) { /* bloqueado */ }
+  }
   function onSystemTheme(fn) {
     if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', fn);
   }
@@ -658,7 +667,7 @@ UOS.ui = (function () {
   }
 
   return {
-    init, applyTheme, resolvedTheme, onSystemTheme,
+    init, applyTheme, applyLook, resolvedTheme, onSystemTheme,
     toast, swap, modal, confirm, refreshModals, closeAll, topModal, menu, closeMenu,
     form, button, iconButton, link, pageHead, card, empty, badge, dot, subjectChip,
     progressBar, ring, statusButton, fileIcon, dateBlock,

@@ -50,7 +50,95 @@
 
   /* ── Empezar ─────────────────────────────────────────────── */
 
+  /* ── Por bloques (pomodoro): avisos ──────────────────────────
+     Un sonido corto hecho con Web Audio (sin archivos) y vibración en el móvil.
+     El navegador solo deja sonar después de un toque: se prepara al empezar. */
+  let audio = null;
+  function unlockAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audio) audio = new AC();
+      if (audio.state === 'suspended') audio.resume();
+    } catch (err) { /* sin sonido */ }
+  }
+  function chime() {
+    try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch (err) { /* sin vibración */ }
+    if (!audio) return;
+    try {
+      if (audio.state === 'suspended') audio.resume();
+      const t0 = audio.currentTime + 0.02;
+      [784, 1047].forEach(function (hz, i) {
+        const o = audio.createOscillator(), g = audio.createGain();
+        const at = t0 + i * 0.22;
+        o.type = 'sine';
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.25, at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.35);
+        o.connect(g);
+        g.connect(audio.destination);
+        o.start(at);
+        o.stop(at + 0.4);
+      });
+    } catch (err) { /* sin sonido */ }
+  }
+  // Tras recargar no hay sonido hasta el primer toque: cualquier toque lo prepara.
+  document.addEventListener('pointerdown', function () { const t = S.timer(); if (t && t.pomo) unlockAudio(); }, { passive: true });
+
+  const fmtLeft = function (ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  };
+
+  /** En qué punto del bloque o del descanso va el cronómetro. null si no va por bloques. */
+  function pomoState(t, now) {
+    if (!t || !t.pomo) return null;
+    now = now || Date.now();
+    if (!t.pausedAt) {
+      const n = t.pomo.blocks + 1;
+      return { phase: 'work', n: n, left: n * t.pomo.work * 60000 - S.timerElapsed(t, now) };
+    }
+    if (t.breakUntil) return now < t.breakUntil ? { phase: 'break', left: t.breakUntil - now } : { phase: 'breakDone' };
+    return { phase: 'paused' };
+  }
+  function pomoText(t) {
+    const p = pomoState(t);
+    if (!p) return '';
+    if (p.phase === 'work') return 'Bloque ' + p.n + ' · quedan ' + fmtLeft(p.left);
+    if (p.phase === 'break') return 'Descanso · ' + fmtLeft(p.left);
+    if (p.phase === 'breakDone') return 'Descanso terminado';
+    return 'En pausa';
+  }
+
+  let notifiedBreak = null;               // el descanso del que ya se avisó (uno por cada fin)
+  function pomoCheck() {
+    const t = S.timer();
+    if (!t || !t.pomo) return;
+    const now = Date.now();
+    if (!t.pausedAt) {
+      const r = S.endTimerBlock(now);
+      if (!r) return;
+      const until = S.timer().breakUntil;
+      const late = now - r.at > 60000;
+      const over = until <= now;
+      if (over) notifiedBreak = until;
+      chime();
+      ui.toast((late ? 'El bloque ' + r.n + ' terminó a las ' + U.timeOf(r.at) + ': el cronómetro ha contado hasta ahí. ' : 'Bloque ' + r.n + ' terminado. ') +
+        (over ? 'El descanso ya ha pasado: sigue cuando quieras.' : 'Descansa ' + r.rest + ' min' + (r.long ? ' (descanso largo)' : '') + '.'), {
+        duration: 15000, action: { label: over ? 'Seguir' : 'Saltar descanso', onClick: function () { S.resumeTimer(); } }
+      });
+      return;
+    }
+    if (t.breakUntil && now >= t.breakUntil && notifiedBreak !== t.breakUntil) {
+      notifiedBreak = t.breakUntil;
+      chime();
+      ui.toast('Descanso terminado. ¿Seguimos?', { duration: 15000, action: { label: 'Seguir', onClick: function () { unlockAudio(); S.resumeTimer(); } } });
+    }
+  }
+
   function start(sid, unitId) {
+    unlockAudio();
     const cur = S.timer();
     if (cur) {
       const s = S.subject(cur.subjectId);
@@ -59,9 +147,11 @@
       });
       return false;
     }
-    if (!S.startTimer(sid, unitId || null)) return false;
+    const t = S.startTimer(sid, unitId || null);
+    if (!t) return false;
     const s = S.subject(sid), u = unitId ? S.unit(unitId) : null;
-    ui.toast('Cronómetro en marcha · ' + s.name + (u ? ' · ' + u.title : ''), { type: 'success' });
+    ui.toast('Cronómetro en marcha · ' + s.name + (u ? ' · ' + u.title : '') +
+      (t.pomo ? ' · bloques de ' + t.pomo.work + ' min y ' + t.pomo.rest + ' de descanso' : ''), { type: 'success' });
     return true;
   }
 
@@ -73,11 +163,14 @@
     if (!opts.length) { noSubjects(); return; }
     const q = C.studyQueue(1)[0];
     const sid0 = d.subjectId || (q ? q.unit.subjectId : opts[0].id);
+    const p = S.settings().pomodoro;
     const form = ui.form([
       { name: 'subjectId', label: 'Asignatura', type: 'select', options: opts },
       { name: 'unitId', label: 'Tema', type: 'select', options: unitOptions(sid0),
-        hint: 'Opcional. Se propone el primero de «Qué estudiar ahora». Así sabrás cuánto tiempo dedicas a cada tema.' }
-    ], { subjectId: sid0, unitId: d.unitId || suggestedUnit(sid0) }, {
+        hint: 'Opcional. Se propone el primero de «Qué estudiar ahora». Así sabrás cuánto tiempo dedicas a cada tema.' },
+      { name: 'pomo', type: 'toggle', toggleLabel: 'Por bloques: ' + p.work + ' min y ' + p.rest + ' de descanso',
+        hint: 'Pomodoro. Avisa al terminar cada bloque y se para mientras descansas. Las duraciones, en Ajustes → Cronómetro.' }
+    ], { subjectId: sid0, unitId: d.unitId || suggestedUnit(sid0), pomo: p.on }, {
       onSubmit: go,
       onChange: function (name, v, api) {
         if (name === 'subjectId') api.setOptions('unitId', unitOptions(v.subjectId), suggestedUnit(v.subjectId));
@@ -85,6 +178,8 @@
     });
     function go() {
       const v = form.get();
+      // Lo elegido aquí queda como preferencia para la próxima vez.
+      if (v.pomo !== S.settings().pomodoro.on) S.updateSettings({ pomodoro: Object.assign({}, S.settings().pomodoro, { on: v.pomo }) });
       if (start(v.subjectId, v.unitId || null)) m.close(true);
     }
     const m = ui.modal({
@@ -306,18 +401,25 @@
       ui.button('Estudiar', { icon: 'stopwatch', size: 'sm', kind: 'ghost', onClick: function () { openStart({ subjectId: s.id }); } }),
       ui.iconButton('plus', 'Registrar sesión a mano', function () { openForm(null, { subjectId: s.id }); }, { size: 'sm' })
     ];
+    const goalText = s.weeklyGoal ? 'Objetivo: ' + U.fmtMinutes(s.weeklyGoal) + ' a la semana. ' : '';
     if (!all.length) {
       return ui.card({
         title: 'Tiempo de estudio', icon: 'clock', action: action,
-        body: el('p', { class: 'muted', text: 'Sin sesiones todavía. Usa el cronómetro al estudiar, o registra a mano lo que ya hayas hecho: aquí verás el tiempo dedicado.' })
+        body: el('p', { class: 'muted', text: goalText + 'Sin sesiones todavía. Usa el cronómetro al estudiar, o registra a mano lo que ya hayas hecho: aquí verás el tiempo dedicado.' })
       });
     }
     const wk = U.weekStart(U.todayKey());
     const week = C.studyTotals({ subjectId: s.id, from: wk, to: U.addDays(wk, 6) });
     const total = C.studyTotals({ subjectId: s.id });
+    const pct = s.weeklyGoal ? Math.min(1, week.minutes / s.weeklyGoal) : 0;
     return ui.card({
       title: 'Tiempo de estudio', icon: 'clock', action: action,
       body: el('div', null, [
+        s.weeklyGoal ? el('div', { class: 'goal goal--inline' }, [
+          el('span', { class: 'goal__name', text: 'Objetivo semanal' }),
+          el('span', { class: 'meter goal__bar' }, el('span', { class: 'meter__fill', style: { width: Math.round(pct * 1000) / 10 + '%' } })),
+          el('span', { class: 'goal__val' + (week.minutes >= s.weeklyGoal ? ' is-done' : ''), text: U.fmtMinutes(week.minutes) + ' de ' + U.fmtMinutes(s.weeklyGoal) })
+        ]) : null,
         el('div', { class: 'mini-stats' }, [
           mini(U.fmtMinutes(week.minutes), 'esta semana'),
           mini(U.fmtMinutes(total.minutes), 'en total'),
@@ -491,19 +593,127 @@
     const u = t.unitId ? S.unit(t.unitId) : null;
     const hex = U.colorHex(s ? s.color : 'indigo');
     const paused = !!t.pausedAt;
-    return el('div', { class: 'timer' + (paused ? ' is-paused' : '') + (bar ? ' timer--bar' : ''), style: { '--c': hex } }, [
+    const onBreak = paused && !!t.breakUntil;
+    // Por bloques, la segunda línea dice cuánto queda del bloque o del descanso (el tema sale al pasar el ratón).
+    const unitLine = t.pomo
+      ? el('span', { class: 'timer__unit timer__pomo', 'data-pomo': '', title: u ? u.title : 'Sin tema concreto', text: pomoText(t) })
+      : el('span', { class: 'timer__unit', text: paused ? 'En pausa' + (u ? ' · ' + u.title : '') : (u ? u.title : 'Sin tema concreto') });
+    return el('div', { class: 'timer' + (paused ? ' is-paused' : '') + (onBreak ? ' is-break' : '') + (bar ? ' timer--bar' : ''), style: { '--c': hex } }, [
       el('button', { type: 'button', class: 'timer__info', 'data-focus-key': 'timer-info', title: 'Cambiar asignatura o tema', on: { click: openChange } }, [
         el('span', { class: 'timer__subject' }, [ui.dot(hex), el('span', { text: s ? s.name : '' })]),
-        el('span', { class: 'timer__unit', text: paused ? 'En pausa' + (u ? ' · ' + u.title : '') : (u ? u.title : 'Sin tema concreto') })
+        unitLine
       ]),
       el('span', { class: 'timer__clock', 'data-clock': '', text: U.fmtClock(S.timerElapsed(t)) }),
+      el('span', { class: 'timer__focus' }, ui.iconButton('expand', 'Modo concentración', openFocus, { size: 'sm', kind: 'ghost', focusKey: 'timer-focus' })),
       el('span', { class: 'timer__btns' }, [
-        ui.iconButton(paused ? 'playSolid' : 'pause', paused ? 'Seguir' : 'Pausar', function () { if (paused) S.resumeTimer(); else S.pauseTimer(); },
+        ui.iconButton(paused ? 'playSolid' : 'pause', onBreak ? 'Seguir (termina el descanso)' : paused ? 'Seguir' : 'Pausar',
+          function () { unlockAudio(); if (paused) S.resumeTimer(); else S.pauseTimer(); },
           { size: 'sm', kind: 'secondary', focusKey: 'timer-toggle' }),
         ui.button(bar ? '' : 'Terminar', { icon: 'check', size: 'sm', kind: 'primary', title: 'Terminar y guardar la sesión', focusKey: 'timer-stop', onClick: openStop })
       ])
     ]);
   }
+
+  /* ── Modo concentración ──────────────────────────────────────
+     El cronómetro a pantalla completa: asignatura, tema, reloj grande y, por bloques,
+     cuánto queda. Mientras está abierto pide que la pantalla no se apague (si el
+     navegador lo permite), para que el aviso del bloque llegue a su hora. */
+  let focusNode = null, wakeLock = null;
+  const canFull = !!(document.documentElement.requestFullscreen && document.exitFullscreen);
+
+  function lockScreen() {
+    if (!focusNode || wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    navigator.wakeLock.request('screen').then(function (l) {
+      wakeLock = l;
+      l.addEventListener('release', function () { wakeLock = null; });
+      if (!focusNode) l.release();
+    }).catch(function () { wakeLock = null; });
+  }
+  function unlockScreen() {
+    if (wakeLock) { const l = wakeLock; wakeLock = null; l.release().catch(function () { /* ya suelto */ }); }
+  }
+
+  function toggleFull() {
+    if (!canFull) return;
+    const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    if (p && p.catch) p.catch(function () { /* el navegador no deja */ });
+  }
+
+  /** Qué parte del bloque (o del descanso) ha pasado, de 0 a 1. */
+  function pomoFill(t) {
+    const p = pomoState(t);
+    if (!p) return 0;
+    if (p.phase === 'work') return Math.min(1, Math.max(0, 1 - p.left / (t.pomo.work * 60000)));
+    if (p.phase === 'break') return Math.min(1, Math.max(0, 1 - p.left / Math.max(1, t.breakUntil - t.pausedAt)));
+    return p.phase === 'breakDone' ? 1 : 0;
+  }
+
+  function focusBody(t) {
+    const s = S.subject(t.subjectId);
+    const u = t.unitId ? S.unit(t.unitId) : null;
+    const hex = U.colorHex(s ? s.color : 'indigo');
+    const paused = !!t.pausedAt;
+    const onBreak = paused && !!t.breakUntil;
+    return el('div', { class: 'focus__inner' + (paused ? ' is-paused' : '') + (onBreak ? ' is-break' : ''), style: { '--c': hex } }, [
+      el('div', { class: 'focus__top' }, [
+        canFull ? ui.iconButton('expand', document.fullscreenElement ? 'Salir de pantalla completa' : 'Pantalla completa', toggleFull, { kind: 'ghost', focusKey: 'focus-full' }) : null,
+        ui.iconButton('x', 'Salir del modo concentración (Esc)', closeFocus, { kind: 'ghost', focusKey: 'focus-close' })
+      ]),
+      el('div', { class: 'focus__main' }, [
+        el('p', { class: 'focus__subject' }, [ui.dot(hex), el('span', { text: s ? s.name : '' })]),
+        el('p', { class: 'focus__unit', text: u ? u.title : 'Sin tema concreto' }),
+        el('p', { class: 'focus__clock', 'data-clock': '', text: U.fmtClock(S.timerElapsed(t)) }),
+        t.pomo
+          ? el('p', { class: 'focus__state', 'data-pomo': '', text: pomoText(t) })
+          : el('p', { class: 'focus__state', text: paused ? 'En pausa' : 'Estudiando' }),
+        t.pomo ? el('div', { class: 'focus__bar', role: 'presentation' }, el('div', { class: 'focus__fill', 'data-pomo-fill': '', style: { width: Math.round(pomoFill(t) * 100) + '%' } })) : null,
+        el('div', { class: 'focus__btns' }, [
+          ui.button(paused ? 'Seguir' : 'Pausar', { icon: paused ? 'playSolid' : 'pause', kind: 'secondary', focusKey: 'focus-toggle',
+            onClick: function () { unlockAudio(); if (paused) S.resumeTimer(); else S.pauseTimer(); } }),
+          ui.button('Terminar', { icon: 'check', kind: 'primary', focusKey: 'focus-stop', onClick: openStop })
+        ]),
+        t.pomo ? el('p', { class: 'focus__note', text: 'Bloques de ' + t.pomo.work + ' min · ' + U.plural(t.pomo.blocks, 'bloque hecho', 'bloques hechos') }) : null
+      ])
+    ]);
+  }
+
+  function openFocus() {
+    const t = S.timer();
+    if (!t) { openStart(); return; }
+    unlockAudio();
+    if (!focusNode) {
+      focusNode = el('div', { class: 'focus', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Modo concentración' });
+      document.body.appendChild(focusNode);
+      document.body.classList.add('has-focus');
+    }
+    ui.swap(focusNode, focusBody(t));
+    const btn = focusNode.querySelector('[data-focus-key="focus-toggle"]');
+    if (btn) btn.focus({ preventScroll: true });
+    lockScreen();
+  }
+
+  function closeFocus() {
+    if (!focusNode) return;
+    focusNode.remove();
+    focusNode = null;
+    document.body.classList.remove('has-focus');
+    unlockScreen();
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { /* */ });
+  }
+
+  function paintFocus(t) {
+    if (!focusNode) return;
+    if (!t) { closeFocus(); return; }
+    ui.swap(focusNode, focusBody(t));
+  }
+
+  // Esc sale (si no hay una ventana encima). Se registra antes que los modales: así
+  // un Esc que cierra «Terminar» no cierra también el modo concentración.
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && focusNode && !ui.topModal()) { ev.preventDefault(); closeFocus(); }
+  }, true);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') lockScreen(); });
+  document.addEventListener('fullscreenchange', function () { paintFocus(S.timer()); });
 
   function paintTimer() {
     const t = S.timer();
@@ -519,26 +729,39 @@
       if (t) ui.swap(bar, timerCard(t, true)); else U.clear(bar);
     }
     document.body.classList.toggle('has-timer', !!t);
+    paintFocus(t);
     syncTick();
   }
 
-  /** El reloj avanza cada segundo solo mientras cuenta; el tiempo sale siempre de las marcas guardadas. */
+  /** El reloj avanza cada segundo mientras cuenta (y durante un descanso, hasta avisar
+      de que ha terminado); el tiempo sale siempre de las marcas guardadas. */
+  function needsTick(t) {
+    return !!t && (!t.pausedAt || (!!t.breakUntil && notifiedBreak !== t.breakUntil));
+  }
   function syncTick() {
-    const t = S.timer();
-    const running = !!t && !t.pausedAt;
-    if (running && !tick) tick = setInterval(updateClocks, 1000);
-    if (!running && tick) { clearInterval(tick); tick = null; }
+    const need = needsTick(S.timer());
+    if (need && !tick) tick = setInterval(updateClocks, 1000);
+    if (!need && tick) { clearInterval(tick); tick = null; }
     updateClocks();
   }
 
-  const TITLE_RE = /^[⏱⏸] [\d:]+ · /;
+  const TITLE_RE = /^[⏱⏸☕] [\d:]+ · /;
   function updateClocks() {
+    pomoCheck();
     const t = S.timer();
+    if (tick && !needsTick(t)) { clearInterval(tick); tick = null; }
     const txt = t ? U.fmtClock(S.timerElapsed(t)) : '';
     document.querySelectorAll('[data-clock]').forEach(function (n) { if (n.textContent !== txt) n.textContent = txt; });
-    // En la pestaña del navegador se ve el tiempo aunque estés en otra.
+    const ptxt = t && t.pomo ? pomoText(t) : '';
+    document.querySelectorAll('[data-pomo]').forEach(function (n) { if (n.textContent !== ptxt) n.textContent = ptxt; });
+    if (focusNode && t && t.pomo) {
+      const w = Math.round(pomoFill(t) * 100) + '%';
+      focusNode.querySelectorAll('[data-pomo-fill]').forEach(function (n) { n.style.setProperty('width', w); });
+    }
+    // En la pestaña del navegador se ve el tiempo aunque estés en otra (en el descanso, lo que le queda).
+    const p = pomoState(t);
     const base = document.title.replace(TITLE_RE, '');
-    const next = t ? (t.pausedAt ? '⏸ ' : '⏱ ') + txt + ' · ' + base : base;
+    const next = !t ? base : p && p.phase === 'break' ? '☕ ' + fmtLeft(p.left) + ' · ' + base : (t.pausedAt ? '⏸ ' : '⏱ ') + txt + ' · ' + base;
     if (document.title !== next) document.title = next;
   }
 
@@ -546,7 +769,7 @@
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') updateClocks(); });
 
   UOS.feature.study = {
-    start, openStart, openStop, openChange, openForm, openList, removeSession,
+    start, openStart, openStop, openChange, openFocus, openForm, openList, removeSession,
     row, subjectCard, unitBlock, paintTimer,
     weekChart, weekSubjects, weekSummary
   };

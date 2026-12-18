@@ -1,7 +1,7 @@
 # University OS — Análisis, arquitectura y plan por fases
 
 Documento de diseño del proyecto. Se actualiza al cerrar cada fase.
-Versión de la app documentada: **1.0.0 (Fase 1)** · 13-12-2026.
+Versión de la app documentada: **1.8.0 (cerrar el curso, horario, modo concentración y apariencia)** · 17-12-2026. El historial de versiones está en el README y dentro de la app (`#/novedades`).
 
 ---
 
@@ -109,7 +109,7 @@ los entrega. Todo el estado vive en IndexedDB del navegador.
 
 ---
 
-## 3. Esquema de datos (IndexedDB `universityOS`, versión 2)
+## 3. Esquema de datos (IndexedDB `universityOS`, versión 4)
 
 Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegundos (`Date.now()`).
 
@@ -126,6 +126,9 @@ Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegund
 | `credits` | number \| null | ECTS |
 | `semester` | `''` \| `1C` \| `2C` \| `anual` | |
 | `archived` | boolean | archivadas: fuera del inicio y la barra lateral |
+| `attendance` | `{ max, minPct, total, justifiedCount }` | límite de faltas (1.7.0): un número de faltas **o** un % mínimo sobre `total` clases (vacío: las clases de la asignatura en el calendario); si las justificadas cuentan |
+| `absences` | `[{ id, date, justified, note, at }]` | faltas apuntadas (hasta 400), ordenadas por día |
+| `attempts` | `[{ id, year, grade, noShow, absences, blocks: [{ name, grade }], at }]` | cursos en que se suspendió y se arrastró (1.8.0, hasta 20): la matrícula es `attempts.length + 1` |
 | `order`, `createdAt`, `updatedAt` | number | |
 
 ### `units` — temas y unidades (índice `subjectId`)
@@ -152,6 +155,13 @@ Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegund
 ### `files` — contenido binario
 
 `{ id, blob }`. Separado de `documents` para que listar no cargue megas.
+
+### `texts` — texto sacado de los documentos (versión 4)
+
+`{ id: fileId, docId, v, kind, text, parts: [{ label, start }], error, size, at }`. Lo llena `extract.js`
+(Word, PowerPoint, Excel, OpenDocument y texto; hasta 400 000 caracteres por documento) para buscar dentro.
+Es una **caché**: no va en las copias, se rehace si cambia el archivo (`size`) o el lector (`v`), se borra
+con su documento y con *Borrar todo*, y se carga aparte, después de arrancar.
 
 ### `notes` — apuntes personales (índice `subjectId`)
 
@@ -190,12 +200,34 @@ Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegund
 | `date`, `time`, `endTime` | | `time` vacío = todo el día; `endTime` > `time` |
 | `seriesId` | string \| null | los eventos creados con «repetir cada semana» comparten serie |
 
+### `records` — expediente (versión 3)
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | string | |
+| `subjectId` | string \| null | si se pasó desde una asignatura de la app; null si se borra |
+| `name`, `code`, `notes` | string | |
+| `credits` | number \| null | 0–60 ECTS |
+| `grade` | number \| null | 0–10; null si es reconocida sin nota |
+| `recognized` | boolean | reconocida o convalidada sin nota: suma créditos, no entra en la media |
+| `honors` | boolean | matrícula de honor (solo con nota ≥ 9) |
+| `year` | string | curso «2024-25» o vacío |
+| `semester` | `''` \| `1C` \| `2C` \| `anual` | |
+| `type` | `''` \| `basic` \| `mandatory` \| `optional` \| `internship` \| `thesis` \| `other` | carácter |
+| `call` | `''` \| `ord` \| `extra` | convocatoria |
+
 ### `meta`
 
-`{ key: 'settings', value: { name, academicYear, theme, backupEveryDays, lastBackupAt, pinnedFolds } }`
-y, desde la versión 2, `{ key: 'timer', value: { subjectId, unitId, startedAt, pausedAt, pausedMs } | null }`:
+`{ key: 'settings', value: { name, academicYear, degreeName, degreeCredits, studyDays, topicMinutes, theme, backupEveryDays, lastBackupAt, pinnedFolds, seenVersion, updatedAt, lastSyncAt, targetAverage, pomodoro: { on, work, rest, longRest }, look: { accent, text, density }, tabbar: [4 ids], dash: { order, hidden } } }`
+y, desde la versión 2, `{ key: 'timer', value: { subjectId, unitId, startedAt, pausedAt, pausedMs, pomo, breakUntil } | null }`:
 el cronómetro guarda **marcas de tiempo**, no un contador, así que sigue siendo exacto
 aunque se recargue, se cierre la app o el móvil suspenda la pestaña. No va en las copias.
+Con el pomodoro (1.7.0), `pomo` guarda las duraciones elegidas al empezar y los bloques hechos; al cumplirse un bloque, el cronómetro se pausa **en el minuto exacto en que acabó** (aunque la app estuviera cerrada) y `breakUntil` marca el fin del descanso. Nunca sigue solo.
+
+Desde la 1.6.0, `{ key: 'deleted', value: [{ col, id, at }] }`: lo borrado de los últimos 400 días (hasta 5000).
+Va en las copias (`deleted`) para que al combinar no reaparezca lo que se borró en el otro dispositivo; deshacer
+un borrado lo quita de la lista. `settings.updatedAt` cambia solo cuando cambia algo compartido
+(perfil, carrera, plan, recordatorio de copias), no con el tema ni con las fechas de copia.
 
 ### Relaciones e integridad
 
@@ -231,7 +263,7 @@ UniversityOS/
 │   └── views.css         Estilos propios de cada pantalla
 ├── js/
 │   ├── boot-theme.js     Aplica el tema antes de pintar (evita el destello)
-│   ├── core/             utils, icons, db, store, calc, ui, router
+│   ├── core/             utils, icons, db, store, calc, zip, extract, ics, ui, router
 │   ├── views/            dashboard, subjects, topics, documents, notes, assessments, settings
 │   └── app.js            Arranque
 ├── ARQUITECTURA.md       Este documento
@@ -249,8 +281,8 @@ propios, iconos propios, tipografía del sistema.
 
 Solo para probar en local: el Node portátil de `~/dev/tools` sirviendo la carpeta.
 
-Posibles en fases futuras (vendorizadas, sin build): `pdf.js` para extraer
-texto de PDFs si se añade búsqueda dentro de documentos o IA.
+El texto de Word, PowerPoint y Excel se saca con código propio (son `.zip` con XML:
+`zip.js` + `DOMParser`). `pdf.js` (≈1,7 MB) se valoró para los PDF y se decidió no añadirlo.
 
 ---
 
@@ -361,37 +393,128 @@ Decisiones:
   suspenso por el mínimo. La copia ida y vuelta conserva bloques, grupo e integrantes, y quitar un bloque deja
   su trabajo sin bloque.
 
-### Fase 4 — Expediente (v1.3.0) ← **siguiente**
+### Fase 4 — Expediente (v1.3.0) · hecha
 
-- Cursos académicos y asignaturas superadas de años anteriores: nota, convocatoria, créditos y tipo.
-- Media del expediente ponderada por créditos (la oficial), créditos aprobados y progreso del grado.
-- Cerrar una asignatura actual la pasa al expediente con su nota final (de la Fase 3).
-- Alta rápida pegando la tabla del expediente de la universidad.
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 4.1 | Base de datos v3: almacén `records` (asignaturas aprobadas); estudios (nombre y créditos) en ajustes; copias con esquema 4 | Una base v2 con datos pasa a v3; la copia ida y vuelta conserva el expediente |
+| 4.2 | Pantalla *Expediente*: por cursos, media ponderada por créditos, créditos, progreso y créditos por carácter | La media cuadra con la cuenta a mano |
+| 4.3 | Alta y edición una a una (con nota de 5 a 10 o reconocida sin nota, matrícula de honor desde 9) | No deja guardar un suspenso |
+| 4.4 | *Pegar del expediente*: columnas por tabulador, «;», varios espacios o texto de PDF; títulos reconocidos; la app adivina qué es cada columna y se corrige | Suspensas, no presentadas y repetidas se saltan y se dice por qué |
+| 4.5 | *Pasar al expediente* desde una asignatura actual, con la nota final de la pestaña Notas y la opción de archivarla | Borrar la asignatura deja su línea en el expediente |
 
-### Fase 5 — Planificación
+Decisiones:
+- **Un almacén aparte** y no una asignatura archivada: lo de otros años no tiene temas ni documentos, y
+  el expediente debe sobrevivir a borrar una asignatura (su `subjectId` pasa a null).
+- **Solo aprobadas**: es lo que pidió el usuario («asignaturas que ya he superado»). Una suspensa sigue
+  como asignatura activa hasta la convocatoria siguiente.
+- **La media es la del RD 1125/2003**: Σ créditos × nota ÷ Σ créditos de las que tienen nota; las
+  reconocidas sin nota no cuentan en la media. Se dice que para trámites vale la del certificado.
+- **La nota la confirma el usuario**: la calculada en Notas solo se propone; la oficial es la del acta.
+- **En el móvil** la barra inferior ya tiene cinco botones: el expediente se abre desde *Asignaturas*.
+- Comprobado (17-12-2026): una tabla con títulos de la web y un texto de PDF sin columnas se leen bien
+  (la suspensa se salta, la matrícula de honor y la reconocida se detectan); 7 asignaturas dan 7,28 de
+  media y 42 ECTS, como la cuenta a mano. Pasar *Redes* con un 6,8 la archiva, y al borrarla su línea se queda.
 
-- Planificador semanal: reparte los temas pendientes entre hoy y cada examen
-  según las horas disponibles que indique el usuario.
-- Repaso espaciado a partir del historial de estados de cada tema.
-- Objetivos semanales de horas por asignatura.
+### Fase 5 — Planificación (v1.4.0) · hecha
 
-### Fase 6 — Rendimiento y debilidades
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 5.1 | *Mis horas*: minutos libres de lunes a domingo (`studyDays`) y estimación de minutos por tema (`topicMinutes`) en ajustes; copias con esquema 5 | Sin horas, el plan lo pide en vez de inventarlas |
+| 5.2 | Plan (`calc.plan`): temas sin estudiar de los exámenes de los próximos 60 días, examen más cercano primero, hasta el día antes; hoy solo con lo que queda del día | Cuadra con la cuenta a mano y avisa de lo que no cabe |
+| 5.3 | Tiempo de un tema: media de los temas estudiados de la asignatura con sesiones (2 o más) o la estimación del usuario, menos lo ya registrado | El plan dice qué dato usa en cada asignatura |
+| 5.4 | Repaso espaciado (`calc.reviewInfo`): 1, 3, 7, 14, 30, 60 días desde el último estudio o repaso de la racha; *Repasado* (`store.reviewUnit`) lo apunta aunque el tema ya estuviera repasado | Estudiado hoy → mañana; repasado → a los 3 días |
+| 5.5 | Objetivo semanal (`weeklyGoal`, minutos) en el formulario de la asignatura; barra en el inicio, en el plan y en *Tiempo de estudio* | Cuenta de lunes a domingo |
+| 5.6 | Inicio: *Para hoy* (plan del día y repasos) justo después del próximo examen, también en el móvil | Sin nada para hoy, no aparece |
+| 5.7 | Registro de cambios desde la 1.0.0 (`#/novedades`, enlace en Ajustes) y aviso único tras actualizar (`seenVersion`) | La primera vez que se abre la app no avisa |
 
-- Autoevaluación por tema (confianza 1–5, la pone el usuario) y registro de errores en ejercicios.
-- Detección de debilidades **solo con esos datos**: temas con baja confianza,
-  muchos errores o sin repasar cerca de un examen. Siempre se muestra el porqué.
-- Evolución de notas por asignatura.
+Decisiones:
+- **El plan no se guarda**: se recalcula con lo que hay cada vez. Nada que mantener al día ni que se quede
+  desfasado; lo que no se hace un día pasa al siguiente.
+- **Solo temas, solo exámenes**: los trabajos no tienen temas que estudiar; su fecha ya está en el inicio.
+- **El tiempo de un tema es honesto**: medido cuando hay datos, y si no, la cifra del usuario con su nombre.
+- **Repasos con intervalos fijos**, no un algoritmo de memoria: la app no sabe lo que recuerdas (eso es la
+  autoevaluación de la Fase 6). Solo dice cuándo toca volver a mirar un tema.
+- **En el móvil** el plan se abre desde *Qué estudiar ahora* o *Para hoy*: la barra inferior sigue con cinco botones.
+- Comprobado (17-12-2026): 6 temas de 1 h, 1 estudiado, 30 min ya hechos hoy en otro, examen en 4 días y
+  2 h libres de lunes a viernes (jueves): hoy 30 min + 1 h, viernes 2 h, y «No da tiempo» con 1 h de 1 tema.
 
-### Fase 7 — Asistente sobre los materiales (opcional)
+### Fase 6 — Rendimiento y debilidades (v1.5.0) · hecha
 
-- Extracción de texto de PDFs (pdf.js) y búsqueda dentro de documentos.
-- Asistente con IA sobre los materiales de una asignatura: preguntas de práctica,
-  resúmenes, explicación de un tema. Opt-in, con clave propia y aviso de privacidad.
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 6.1 | Tema con `confidence` (1–5 o null), `confidenceAt` y `confidenceLog` (últimas 20) y `mistakes` (hasta 100: texto, cómo se hace, dónde, resuelto); copias con esquema 6, sin migración de la base | Tras recargar, la confianza, su historial y los errores siguen ahí |
+| 6.2 | Ficha del tema: *¿Cómo lo llevas?* (1–5, con el valor anterior), errores con resolver/editar/borrar (con deshacer) y el próximo repaso | Un error resuelto se tacha y no cuenta como punto débil |
+| 6.3 | `calc.weaknesses`: confianza ≤ 2, errores sin resolver, o repaso pendiente con examen en ≤ 14 días; cada motivo escrito; orden por examen más cercano y número de motivos | Con un 2 y un error abierto salen los dos temas, cada uno con su motivo |
+| 6.4 | Gráfico de evolución (`performance.lineChart`): notas con fecha a base 10, en orden, línea del 5, último valor rotulado, detalle al pasar el ratón y vista en tabla; en Rendimiento y en la pestaña Notas | 15/20 sale como 7,5; la nota sin fecha se cuenta aparte |
+| 6.5 | Media del expediente por curso con el mismo gráfico | 6 y 7,5/8,5 con iguales créditos dan 6 y 8 |
+| 6.6 | Pantalla *Rendimiento* (`#/rendimiento`), *Puntos débiles* en el inicio, confianza y errores en la lista de temas, *Apuntar un error* con asignatura y tema | — |
 
-### Fase 8 — Seguridad y varios dispositivos
+Decisiones:
+- **La confianza la pone el usuario** y nunca se deduce (ni del tiempo, ni del estado, ni de las notas): es la
+  única forma de no inventar un «dominio».
+- **Errores dentro del tema** y no en un almacén aparte: se copian, se borran y se restauran con su tema sin
+  migrar la base de datos.
+- **Sin puntuación de debilidad**: se ordena, pero lo que se enseña son los motivos.
+- **Notas en orden y a la misma distancia**, no en una escala de tiempo: son pocas y lo que importa es la secuencia;
+  la fecha va debajo de cada punto y en la tabla.
+- **Una sola serie por gráfico** (color de acento, sin leyenda): varias asignaturas van en gráficos separados
+  con la misma escala 0–10, porque los colores de asignatura los elige el usuario y pueden no distinguirse.
+- Comprobado (17-12-2026): un tema con 4 → 2 y otro con un error abierto y uno resuelto salen como puntos débiles
+  con su motivo y el examen en 5 días; 4, 15/20 y 6,5 se dibujan como 4, 7,5 y 6,5; dos cursos dan 6 y 8.
 
-- Contraseña opcional con cifrado de los datos.
-- Sincronización entre dispositivos (carpeta de Drive o backend propio).
+### Fases 7 y 8 — Buscar dentro y varios dispositivos (v1.6.0) · hechas, sin IA ni contraseña
+
+El asistente con IA y la contraseña con cifrado se **descartaron** (decisión del usuario, 17-12-2026).
+
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 7.1 | `extract.js`: texto de `.docx` (párrafos, notas al pie), `.pptx` (por diapositiva, en orden numérico), `.xlsx` (cadenas de las celdas), `.odt/.odp/.ods` y texto, con `zip.read` + `DOMParser`; cola en segundo plano al arrancar y al cambiar documentos | Un `.pptx` con las diapositivas 1, 2 y 10 sale en ese orden y con su etiqueta |
+| 7.2 | Almacén `texts` (migración 4), caché por `fileId`; se borra con el documento, al reemplazar el archivo y con *Borrar todo*; lo huérfano se limpia | Tras borrar todo no queda texto |
+| 7.3 | Ctrl K busca dentro (todas las palabras, sin tildes), con el trozo marcado y la diapositiva; aviso de cuántos documentos están leídos y de que los PDF van por nombre | «limites» encuentra «Límites laterales» en la diapositiva 2 |
+| 7.4 | Visor: los de Office enseñan su texto con buscador dentro (anterior/siguiente, marcas), y abre en la primera coincidencia al venir del buscador | — |
+| 8.1 | Registro de borrados (`meta.deleted`) en cada borrado, quitado al deshacer; va en las copias | — |
+| 8.2 | `store.planMerge` / `mergeData`: por id gana el `updatedAt` mayor; lo borrado después del último cambio se borra; asignatura borrada vuelve si el otro le añadió algo después; ajustes compartidos del más reciente; cronómetro y archivos de cada dispositivo; resumen antes de aplicar | Ver abajo |
+| 8.3 | Ajustes → *Móvil y ordenador*: *Descargar/Compartir archivo* y *Combinar archivo* (también `.zip`, que trae el contenido de los documentos que faltan) | — |
+
+Decisiones:
+- **Sincronizar con un archivo que se combina**, no con Google Drive automático: sin configurar nada, sin código
+  de terceros y sin que los datos pasen por ningún servicio. Se paga con hacerlo a mano.
+- **Combinar, no reemplazar**: *Importar copia* sigue reemplazando (recuperar o empezar en un dispositivo vacío).
+- **Gana el registro entero más reciente**, sin mezclar campos: es predecible y cada registro es pequeño.
+- **Sin pdf.js**: los PDF se buscan por nombre. Es la única forma de mantener la app sin dependencias, también con doble clic.
+- Comprobado (17-12-2026): con «uno» borrado aquí, «dos» cambiado aquí después que en el otro, «tres» nuevo en el
+  otro y «cuatro» borrado en el otro, el resultado es «dos» (la versión de aquí) y «tres», también tras recargar;
+  la carrera llega del otro y el tema de colores se queda.
+
+### Asistencia, media objetivo y pomodoro (v1.7.0) · hecha
+
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 9.1 | Asignatura con `attendance` y `absences`, sin migración (copias con esquema 7); `calc.attendance` y `attendanceAlerts` | 80 % de 10 clases → 2 faltas; con 1 apuntada, «Solo te queda 1 falta» |
+| 9.2 | Tarjeta *Asistencia* en el resumen de la asignatura, *No fui* / *Quitar la falta* en la clase del calendario (etiqueta «Falté»), tarjeta en el inicio solo si alguna va justa o pasada | — |
+| 9.3 | Media objetivo en el expediente: media necesaria en los créditos que quedan, o imposible, o asegurada | 7 y 9 en 12 ECTS de 24, objetivo 8,5 → 9; 9,5 imposible; 6 asegurada |
+| 9.4 | Pomodoro: opción al empezar y en *Ajustes → Cronómetro*, pausa retroactiva al acabar el bloque, aviso con sonido (Web Audio) y vibración, descanso largo cada 4, cuenta atrás en la pestaña | Un bloque de 25 min empezado hace 26 queda en 25:00 exactos y en descanso |
+
+Decisiones:
+- **Las faltas cuentan solo si las apuntas.** El % de asistencia sale de las clases del calendario que ya han pasado; sin calendario, solo hay faltas y límite.
+- **El pomodoro no sigue solo** tras el descanso: así el tiempo guardado es solo el estudiado.
+- **La media objetivo supone que todo lo que queda se aprueba con nota**: lo dice la tarjeta.
+
+### Cerrar el curso, horario y apariencia (v1.8.0) · hecha
+
+| # | Tarea | Se comprueba |
+|---|---|---|
+| 10.1 | `course.js`: *Cerrar el curso* propone por asignatura (aprobada → expediente y archivada; suspendida → arrastrada; sigue; archivar) según sus notas; confirma con el resumen; deshacer en el aviso. Pasa el curso de Ajustes al siguiente | Aprobada con 7,25 → expediente del 2026-27 y curso 2027-28; *Deshacer* lo deja todo como estaba |
+| 10.2 | `store.carrySubject`: guarda el intento; con *empezar de cero*, bloques sin nota (salvo los que se guardan), evaluaciones hechas sin bloque y faltas a cero. Etiqueta «2.ª matrícula», tarjeta *Cursos anteriores* y *Asignaturas que arrastras* en el expediente | Examen 3 y prácticas 8 guardadas → prácticas sigue con 8, examen sin nota, faltas 0 |
+| 10.3 | `timetable.js`: lee listas («Lunes 10:00-12:00 …», «L y J», «X», «de 12.00 a 14.00») y la tabla semanal (días arriba, horas a la izquierda; celdas seguidas iguales = una clase); reconoce la asignatura por nombre, código o siglas, y el aula; se revisa y corrige antes de añadir; salta los no lectivos y las clases que ya estaban | 4 líneas de ejemplo → 5 clases con su asignatura; la tabla une 9-10 y 10-11 de Cálculo |
+| 10.4 | Modo concentración: capa a pantalla completa con reloj, bloque y barra; *Wake Lock* para que la pantalla no se apague; Esc sale (sin cerrar el modal de encima) | Esc la cierra |
+| 10.5 | Apariencia: `data-accent`, `data-text` y `data-density` en `<html>` (`boot-theme.js` los pone antes de pintar desde `localStorage`); barra del móvil con 4 botones elegidos + Ajustes; inicio con orden (CSS `order`) y tarjetas ocultas | Turquesa, letra grande y compacta se aplican y se guardan; vuelven a lo normal al borrar todo |
+
+Decisiones:
+- **El aspecto es de cada dispositivo** (como el tema): no entra en `SHARED_SETTINGS`.
+- **Los colores principales** se eligieron con contraste ≥ 4,5:1 (texto blanco sobre el color, y el color como texto sobre el fondo), en claro y en oscuro.
+- **Arrastrar no borra nada**: lo del curso anterior queda en el intento y en la lista de evaluaciones.
 
 ---
 
@@ -407,7 +530,22 @@ Decisiones:
 | Media de notas (sin sistema de evaluación) | Notas registradas normalizadas a 10; ponderada por `weight` si todas lo tienen, indicando qué % del peso está calificado | La tarjeta no aparece |
 | Nota actual (con sistema de evaluación) | Σ peso × nota de lo calificado ÷ peso calificado, y los puntos asegurados (Σ peso × nota ÷ 100). Dice qué % del peso está calificado | «Sin notas todavía» |
 | Nota final | Solo con todo calificado y los pesos sumando 100 %; aprobado si ≥ 5 y se cumplen los mínimos | Calculadora con notas supuestas |
+| Media del expediente | Σ (créditos × nota) ÷ Σ créditos de las aprobadas con nota; reconocidas sin nota fuera; matrícula de honor con su nota | «—» si no hay ninguna con nota y créditos |
+| Progreso de los estudios | créditos del expediente ÷ créditos del grado que ponga el usuario | La tarjeta no aparece |
 | Qué necesito en un bloque | (objetivo × 100 − lo calificado − lo supuesto) ÷ peso pendiente del bloque, y nunca menos que su mínimo. Solo si es el único bloque sin nota supuesta | «Rellena todas menos una» |
 | Horas de estudio | Suma de los minutos de las sesiones registradas (cronómetro o a mano), por día de inicio. Semana de lunes a domingo | La tarjeta del inicio no aparece hasta la primera sesión |
+| Tiempo de un tema (plan) | Media de minutos registrados en los temas estudiados de la asignatura (con 2 o más), o la estimación del usuario, que se nombra como tal; menos lo ya registrado en el tema | Pide la estimación |
+| Plan de estudio | Reparto de esos tiempos en los minutos libres de cada día hasta el día antes de cada examen, el más cercano primero | Pide las horas; «No da tiempo» con lo que falta |
+| Repaso espaciado | 1, 3, 7, 14, 30, 60 días (luego 60) desde el último estudio o repaso, según el historial. No mide memoria | Sin temas estudiados, explica cómo funciona |
+| Objetivo semanal | Minutos registrados de lunes a domingo ÷ objetivo del usuario | Sin objetivo, no aparece |
+| Confianza de un tema | La pone el usuario (1–5); nunca se calcula | «Sin autoevaluar» |
+| Puntos débiles | Confianza ≤ 2, errores sin resolver, o repaso pendiente con examen en ≤ 14 días; cada motivo escrito, sin puntuación | Explica qué marcar para que aparezcan |
+| Evolución de notas | Notas con fecha a base 10 en orden de fecha (las sin fecha se cuentan aparte) | No aparece con menos de 2 |
+| Media por curso | Media del expediente (créditos × nota) de cada curso con nota | No aparece con menos de 2 cursos |
 | Tiempo por tema | Suma de las sesiones con ese tema | «Sin sesiones de este tema» |
 | Comparación con la semana anterior | Solo la cifra de la semana anterior, sin juicios («mejor», «peor») | Se omite si la semana anterior no tiene sesiones |
+| Faltas que te quedan | Límite (número de la guía, o ⌊clases × (100 − % mínimo) ÷ 100⌋, con las clases puestas a mano o las del calendario) − faltas apuntadas (las justificadas, si cuentan) | «Sin límite de faltas puesto»; con %, pide cuántas clases hay |
+| % de asistencia | (clases del calendario ya pasadas − faltas en esos días) ÷ clases pasadas | No aparece sin clases pasadas en el calendario |
+| Media objetivo | (objetivo × (créditos con nota + los que quedan) − Σ créditos × nota) ÷ créditos que quedan. «Imposible» si pasa de 10, «asegurada» si no llega a 5 | Pide los créditos de la carrera |
+| Bloques del pomodoro | Tiempo contado ÷ duración del bloque elegida al empezar | — |
+| Propuesta al cerrar el curso | Nota final de la app (todo calificado y pesos al 100 %): aprobada si ≥ 5 y cumple los mínimos; si no, suspendida; sin nota final, «sigue». Siempre se puede cambiar antes de aplicar | «Sin notas en la app» |

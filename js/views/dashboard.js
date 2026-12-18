@@ -114,12 +114,14 @@
         ? ui.empty({ compact: true, icon: 'check', title: 'Todos los temas están marcados como estudiados' })
         : ui.empty({ compact: true, icon: 'list', title: 'Añade el temario de tus asignaturas', text: 'Esta lista ordena tus temas pendientes según la fecha de cada examen.' });
     }
-    return ui.card({ title: 'Qué estudiar ahora', icon: 'target', body: body, className: 'card--queue' });
+    return ui.card({ title: 'Qué estudiar ahora', icon: 'target', body: body, className: 'card--queue',
+      action: ui.link('#/plan', 'Plan de estudio', 'card__link') });
   }
 
   function progressCard(subjects) {
     return ui.card({
-      title: 'Progreso por asignatura', icon: 'list', meta: 'temas estudiados',
+      title: 'Progreso por asignatura', icon: 'list',
+      action: ui.link('#/rendimiento', 'Rendimiento', 'card__link'),
       flush: true,
       body: el('div', { class: 'rows' }, subjects.map(function (s) {
         const c = C.subjectProgress(s.id);
@@ -191,6 +193,7 @@
         title: U.greeting() + (st.name ? ', ' + st.name : ''),
         actions: subjects.length ? [
           ui.button('', { icon: 'search', title: 'Buscar', className: 'only-narrow', onClick: function () { UOS.feature.search.open(); } }),
+          ui.button('', { icon: 'sliders', title: 'Personalizar el inicio', onClick: openCustomize }),
           ui.button('Nuevo', { icon: 'plus', title: 'Añadir evaluación, evento, sesión o asignatura', onClick: newMenu }),
           S.timer()
             ? ui.button('Terminar sesión', { icon: 'check', kind: 'primary', onClick: function () { UOS.feature.study.openStop(); } })
@@ -208,7 +211,9 @@
       const lateTasks = C.overdue({ group: 'task' });
       const nextExam = C.upcoming({ group: 'exam' })[0] || null;
 
-      const stats = el('div', { class: 'stats' }, [
+      const layout = dashLayout();
+      const shown = function (id) { return !layout.some(function (c) { return c.id === id && c.hidden; }); };
+      const stats = !shown('stats') ? null : el('div', { class: 'stats' }, [
         stat({ label: 'Asignaturas', icon: 'book', href: '#/asignaturas', value: subjects.length,
           sub: credits ? U.fmtNum(credits) + ' ECTS en curso' : 'activas' }),
         stat({ label: 'Exámenes · 30 días', icon: 'exam', href: '#/evaluaciones', value: exams30.length,
@@ -221,22 +226,99 @@
           sub: c.total ? c.done + ' de ' + c.total + ' · ' + c.pending + ' sin empezar' : 'Añade temas para medirlo' })
       ]);
 
+      // Cada tarjeta, en el orden elegido: en pantallas anchas va a su columna; en el móvil,
+      // una debajo de otra en ese mismo orden (CSS order).
+      const build = {
+        nextExam: function () { return nextExam ? nextExamCard(nextExam) : null; },
+        today: function () { return UOS.feature.plan.todayCard(); },
+        queue: function () { return queueCard(units.length > 0); },
+        upcoming: upcomingCard,
+        week: weekCard,
+        progress: function () { return progressCard(subjects); },
+        attendance: function () { return UOS.feature.attendance.dashCard(); },
+        weak: function () { return UOS.feature.performance.weakCard(); },
+        goals: function () { return UOS.feature.plan.goalsCard(); },
+        grades: function () { return gradesCard(subjects); }
+      };
+      const main = [], side = [];
+      let n = 0;
+      layout.forEach(function (c) {
+        if (c.hidden || !build[c.id]) return;
+        const node = build[c.id]();
+        if (!node) return;
+        node.style.setProperty('order', String(++n));
+        (c.col === 'side' ? side : main).push(node);
+      });
+
       return el('div', { class: 'page dash' }, [
         head,
         stats,
         el('div', { class: 'dash__grid' }, [
-          el('div', { class: 'dash__col dash__col--main' }, [
-            nextExam ? nextExamCard(nextExam) : null,
-            upcomingCard(),
-            weekCard(),
-            progressCard(subjects)
-          ]),
-          el('div', { class: 'dash__col dash__col--side' }, [
-            queueCard(units.length > 0),
-            gradesCard(subjects)
-          ])
-        ])
+          el('div', { class: 'dash__col dash__col--main' }, main),
+          el('div', { class: 'dash__col dash__col--side' }, side)
+        ]),
+        n ? null : el('p', { class: 'muted small', text: 'Has ocultado todas las tarjetas del inicio. Vuelve a ponerlas con el botón de personalizar, arriba.' })
       ]);
     }
   };
+
+  /* ── Personalizar el inicio ──────────────────────────────── */
+
+  /** Las tarjetas en el orden elegido (las cifras, siempre arriba), y cuáles están ocultas. */
+  function dashLayout() {
+    const d = S.settings().dash;
+    const all = U.DASH_CARDS.map(function (c) { return c.id; });
+    const ids = ['stats'].concat(d.order.filter(function (id) { return id !== 'stats'; }),
+      all.filter(function (id) { return id !== 'stats' && d.order.indexOf(id) < 0; }));
+    return ids.map(function (id) {
+      const c = U.byId(U.DASH_CARDS, id);
+      return { id: c.id, name: c.name, col: c.col, hidden: d.hidden.indexOf(id) > -1 };
+    });
+  }
+
+  function openCustomize() {
+    const save = function (order, hidden) { S.updateSettings({ dash: { order: order, hidden: hidden } }); };
+    const COL = { top: 'Arriba', main: 'Columna principal', side: 'Columna derecha' };
+    ui.modal({
+      title: 'Personalizar el inicio', size: 'sm', live: true,
+      body: function () {
+        const L = dashLayout();
+        const order = L.map(function (c) { return c.id; }).filter(function (id) { return id !== 'stats'; });
+        const hidden = L.filter(function (c) { return c.hidden; }).map(function (c) { return c.id; });
+        const move = function (id, dir) {
+          const i = order.indexOf(id), j = i + dir;
+          if (i < 0 || j < 0 || j >= order.length) return;
+          const next = order.slice();
+          next[i] = order[j];
+          next[j] = id;
+          save(next, hidden);
+        };
+        return el('div', { class: 'stack stack--tight' }, [
+          el('p', { class: 'small muted', text: 'Elige qué tarjetas ves y en qué orden. En el móvil van una debajo de otra en este orden; en el ordenador, cada una en su columna. Las que no tienen datos no salen aunque estén marcadas.' }),
+          el('div', { class: 'dcfg' }, L.map(function (c) {
+            const cb = el('input', { type: 'checkbox', checked: !c.hidden, 'data-focus-key': 'dcfg-' + c.id });
+            cb.addEventListener('change', function () {
+              save(order, cb.checked ? hidden.filter(function (id) { return id !== c.id; }) : hidden.concat([c.id]));
+            });
+            const i = order.indexOf(c.id);
+            return el('div', { class: 'dcfg__row' + (c.hidden ? ' is-off' : '') }, [
+              el('label', { class: 'check dcfg__name' }, [cb, el('span', { class: 'check__box' }, I.get('check', 12)),
+                el('span', { class: 'check__label' }, [el('span', { text: c.name }), el('span', { class: 'dcfg__col', text: COL[c.col] })])]),
+              c.col === 'top' ? null : ui.iconButton('chevronUp', 'Subir «' + c.name + '»', function () { move(c.id, -1); },
+                { size: 'sm', kind: 'ghost', focusKey: 'dcfg-up-' + c.id, disabled: i === 0 }),
+              c.col === 'top' ? null : ui.iconButton('chevronDown', 'Bajar «' + c.name + '»', function () { move(c.id, 1); },
+                { size: 'sm', kind: 'ghost', focusKey: 'dcfg-down-' + c.id, disabled: i === order.length - 1 })
+            ]);
+          }))
+        ]);
+      },
+      actions: [
+        { label: 'Como al principio', kind: 'ghost', icon: 'refresh', onClick: function () { save([], []); return false; } },
+        { spacer: true },
+        { label: 'Hecho', kind: 'primary', primary: true }
+      ]
+    });
+  }
+
+  UOS.feature.dashboard = { openCustomize };
 })();

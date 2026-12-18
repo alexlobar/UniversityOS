@@ -344,17 +344,18 @@
 
   function renderTab(s) {
     const ev = C.evaluation(s.id);
+    const evo = UOS.feature.performance.gradeCard(s);
     if (!ev) {
       const g = C.grades(s.id);
-      return el('div', { class: 'card' }, ui.empty({
+      return el('div', { class: 'stack' }, [el('div', { class: 'card' }, ui.empty({
         icon: 'award', title: 'Sin sistema de evaluación',
         text: 'Copia de la guía docente cómo se reparte la nota (examen, prácticas, trabajos…). Con eso verás la nota que llevas y qué te hace falta en el examen.' +
           (g ? ' Mientras tanto, la media de tus ' + U.plural(g.count, 'nota', 'notas') + ' es ' + fmt(g.avg) + '.' : ''),
         actions: [ui.button('Añadir sistema de evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openEditor(s.id); } })]
-      }));
+      })), evo]);
     }
     return el('div', { class: 'overview' }, [
-      el('div', { class: 'overview__main' }, [summaryCard(s, ev), calcCard(s, ev)]),
+      el('div', { class: 'overview__main' }, [summaryCard(s, ev), evo, calcCard(s, ev)]),
       el('div', { class: 'overview__side' }, [schemeCard(s, ev)])
     ]);
   }

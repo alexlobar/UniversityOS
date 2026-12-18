@@ -17,6 +17,7 @@ UOS.app = (function () {
 
     const res = await S.load();
     ui.applyTheme(S.settings().theme);
+    paintLook();
     ui.onSystemTheme(function () { if (S.settings().theme === 'auto') { ui.applyTheme('auto'); paintThemeButton(); } });
 
     S.subscribe(onStoreEvent);
@@ -26,6 +27,7 @@ UOS.app = (function () {
     });
 
     renderSidebar();
+    renderTabbar();
     paintThemeButton();
     UOS.feature.study.paintTimer();
     UOS.router.onRender(updateNav);
@@ -40,8 +42,10 @@ UOS.app = (function () {
       banner('Este navegador no permite guardar datos (¿navegación privada?). Puedes usar la app, pero lo que hagas se perderá al cerrarla.', 'danger');
     } else {
       setTimeout(backupReminder, 1500);
+      setTimeout(UOS.feature.changelog.announce, 600);
     }
     checkBuildMatch();                 // el último, para que se vea aunque haya otro aviso
+    setTimeout(UOS.extract.start, 2500);   // leer el texto de los documentos, sin estorbar al arranque
   }
 
   function start() {
@@ -88,11 +92,14 @@ UOS.app = (function () {
         : 'No se ha podido guardar el último cambio (' + (e.message || e.name || 'error') + ').', { type: 'error' });
       return;
     }
+    if (type === 'texts') return;      // texto sacado de un documento: no cambia nada de lo que se ve
     if (refreshQueued) return;
     refreshQueued = true;
     requestAnimationFrame(function () {
       refreshQueued = false;
       renderSidebar();
+      renderTabbar();
+      paintLook();
       paintThemeButton();
       UOS.feature.study.paintTimer();
       UOS.router.refresh();
@@ -121,8 +128,38 @@ UOS.app = (function () {
     });
   }
 
+  /** Barra inferior del móvil: los 4 botones elegidos en Ajustes y, siempre al final, Ajustes. */
+  let tabbarKey = '';
+  let activeNav = null;
+  function renderTabbar() {
+    const bar = document.querySelector('.tabbar');
+    if (!bar) return;
+    const ids = S.settings().tabbar;
+    const key = ids.join(',');
+    if (key === tabbarKey) return;
+    tabbarKey = key;
+    U.clear(bar);
+    ids.concat(['settings']).forEach(function (id) {
+      const it = id === 'settings' ? { id: 'settings', name: 'Ajustes', icon: 'sliders', href: '#/ajustes' } : U.byId(U.NAV_ITEMS, id);
+      const kids = [I.get(it.icon, 20), el('span', { text: it.name })];
+      bar.appendChild(it.href
+        ? el('a', { class: 'tabbar__item' + (activeNav === it.id ? ' is-active' : ''), href: it.href, 'data-nav': it.id, 'aria-current': activeNav === it.id ? 'page' : null }, kids)
+        : el('button', { type: 'button', class: 'tabbar__item', on: { click: function () { UOS.feature.search.open(); } } }, kids));
+    });
+  }
+
+  let lookKey = '';
+  function paintLook() {
+    const l = S.settings().look;
+    const key = JSON.stringify(l);
+    if (key === lookKey) return;
+    lookKey = key;
+    ui.applyLook(l);
+  }
+
   function updateNav(current, view) {
     const nav = view && view.nav;
+    activeNav = nav || null;
     document.querySelectorAll('[data-nav]').forEach(function (a) {
       const on = a.getAttribute('data-nav') === nav;
       a.classList.toggle('is-active', on);

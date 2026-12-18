@@ -50,6 +50,7 @@
   function unitRow(u, i, list, s, ctx) {
     const nDocs = ctx.docs[u.id] || 0;
     const nNotes = ctx.notes[u.id] || 0;
+    const nWrong = u.mistakes.filter(function (m) { return !m.resolved; }).length;
     const exams = ctx.exams.filter(function (a) { return a.unitIds.indexOf(u.id) > -1; });
     return el('div', { class: 'urow urow--' + u.status }, [
       ui.statusButton(u, function (st) { setStatus(u.id, st); }),
@@ -64,7 +65,9 @@
             text: (a.title || U.nameOf(U.ASSESSMENT_TYPES, a.type)) + (a.date ? ' · ' + U.relDay(a.date).toLowerCase() : '') });
         }),
         nDocs ? el('span', { class: 'urow__count', title: U.plural(nDocs, 'documento', 'documentos') }, [I.get('file', 13), el('span', { text: String(nDocs) })]) : null,
-        nNotes ? el('span', { class: 'urow__count', title: U.plural(nNotes, 'apunte', 'apuntes') }, [I.get('pen', 13), el('span', { text: String(nNotes) })]) : null
+        nNotes ? el('span', { class: 'urow__count', title: U.plural(nNotes, 'apunte', 'apuntes') }, [I.get('pen', 13), el('span', { text: String(nNotes) })]) : null,
+        nWrong ? el('span', { class: 'urow__count urow__count--warn', title: U.plural(nWrong, 'error sin resolver', 'errores sin resolver') }, [I.get('alert', 13), el('span', { text: String(nWrong) })]) : null,
+        confChip(u)
       ]),
       el('span', { class: 'urow__actions' }, [
         ui.iconButton('arrowUp', 'Subir', function () { S.moveUnit(u.id, -1); }, { size: 'sm', disabled: i === 0, className: 'hide-touch', focusKey: 'up-' + u.id }),
@@ -126,6 +129,107 @@
     ]);
   }
 
+  /* ── Autoevaluación y errores ────────────────────────────── */
+
+  function confChip(u) {
+    if (!u.confidence) return null;
+    return el('span', { class: 'conf-chip conf--' + u.confidence, title: 'Tu confianza: ' + U.nameOf(U.CONF_LEVELS, u.confidence), text: u.confidence + '/5' });
+  }
+
+  /** El valor anterior distinto del actual, para decir «antes: 2». */
+  function prevConfidence(u) {
+    for (let i = u.confidenceLog.length - 2; i >= 0; i--) if (u.confidenceLog[i].v !== u.confidence) return u.confidenceLog[i];
+    return null;
+  }
+
+  function confBlock(u) {
+    const picker = el('div', { class: 'conf-picker', role: 'radiogroup', 'aria-label': 'Cómo de seguro te sientes con este tema' },
+      U.CONF_LEVELS.map(function (c) {
+        const on = u.confidence === c.id;
+        return el('button', {
+          type: 'button', class: 'conf-picker__btn conf--' + c.id + (on ? ' is-on' : ''), role: 'radio', 'aria-checked': String(on),
+          title: on ? 'Pulsa otra vez para quitarla' : c.name, 'data-focus-key': 'conf-' + c.id,
+          on: { click: function () { S.setUnitConfidence(u.id, on ? null : c.id); } }
+        }, [el('strong', { text: String(c.id) }), el('span', { text: c.name })]);
+      }));
+    const prev = prevConfidence(u);
+    return el('div', null, [
+      picker,
+      el('p', { class: 'muted small', text: u.confidence
+        ? 'Puesta ' + U.relTime(u.confidenceAt) + (prev ? ' · antes: ' + prev.v + ' de 5 (' + U.relTime(prev.at) + ')' : '') + '. Pulsa otra vez para quitarla.'
+        : 'Sin autoevaluar. Solo tú sabes cómo lo llevas: la app no lo deduce de nada.' })
+    ]);
+  }
+
+  function mistakeRow(u, m) {
+    return el('div', { class: 'mrow' + (m.resolved ? ' is-resolved' : '') }, [
+      el('button', {
+        type: 'button', class: 'mrow__check', 'aria-pressed': String(m.resolved), 'data-focus-key': 'm-' + m.id,
+        title: m.resolved ? 'Marcar como sin resolver' : 'Marcar como resuelto (ya te sale)',
+        on: { click: function () { S.saveMistake(u.id, { id: m.id, resolved: !m.resolved }); } }
+      }, I.get(m.resolved ? 'check' : 'alert', 15)),
+      el('button', { type: 'button', class: 'mrow__main', on: { click: function () { openMistake(u.id, m.id); } } }, [
+        el('span', { class: 'mrow__text', text: m.text }),
+        m.fix ? el('span', { class: 'mrow__fix' }, [el('strong', { text: 'Cómo se hace: ' }), m.fix]) : null,
+        el('span', { class: 'mrow__meta', text: (m.source ? m.source + ' · ' : '') + 'apuntado ' + U.relTime(m.at) +
+          (m.resolved && m.resolvedAt ? ' · resuelto ' + U.relTime(m.resolvedAt) : '') })
+      ])
+    ]);
+  }
+
+  /** Apuntar o cambiar un error. Sin tema (desde Rendimiento) pide asignatura y tema. */
+  function openMistake(unitId, mid, o) {
+    o = o || {};
+    const u0 = unitId ? S.unit(unitId) : null;
+    const m0 = u0 && mid ? u0.mistakes.find(function (x) { return x.id === mid; }) : null;
+    const fields = [], values = m0 ? Object.assign({}, m0) : {};
+    const unitOpts = function (sid) { return S.units(sid).map(function (u, i) { return { id: u.id, name: (i + 1) + '. ' + u.title }; }); };
+    if (!u0) {
+      const subs = S.subjects({ archived: false }).filter(function (s) { return S.units(s.id).length; });
+      if (!subs.length) { ui.toast('Añade el temario de tus asignaturas: los errores se apuntan en su tema.'); return; }
+      const sid0 = subs.some(function (s) { return s.id === o.subjectId; }) ? o.subjectId : subs[0].id;
+      fields.push(
+        { name: 'subjectId', label: 'Asignatura', type: 'select', width: 'half', options: subs.map(function (s) { return { id: s.id, name: s.name }; }) },
+        { name: 'unitId', label: 'Tema', type: 'select', width: 'half', options: unitOpts(sid0) });
+      values.subjectId = sid0;
+      values.unitId = unitOpts(sid0)[0].id;
+    }
+    fields.push(
+      { name: 'text', label: 'Qué fallaste', type: 'textarea', rows: 3, maxlength: 500, required: true, autofocus: true,
+        placeholder: 'Ej. Confundí la regla de la cadena con la del producto' },
+      { name: 'fix', label: 'Cómo se hace bien', type: 'textarea', rows: 3, maxlength: 1000, hint: 'Opcional. Lo que tienes que recordar la próxima vez.' },
+      { name: 'source', label: 'Dónde', maxlength: 120, placeholder: 'Ej. Examen de junio de 2024, ejercicio 3' });
+    if (m0) fields.push({ name: 'resolved', label: 'Estado', type: 'toggle', toggleLabel: 'Ya me sale: resuelto' });
+
+    const f = ui.form(fields, values, {
+      onSubmit: function () { if (save()) m.close(true); },
+      onChange: function (name, v, api) { if (name === 'subjectId') { const opts = unitOpts(v.subjectId); api.setOptions('unitId', opts, opts[0] ? opts[0].id : ''); } }
+    });
+    function save() {
+      if (!f.validate()) return false;
+      const v = f.get();
+      const target = u0 ? u0.id : v.unitId;
+      const r = S.saveMistake(target, { id: m0 ? m0.id : null, text: v.text, fix: v.fix || '', source: v.source || '', resolved: m0 ? !!v.resolved : false });
+      if (!r) { ui.toast('No se ha podido guardar: un tema admite hasta 100 errores.', { type: 'error' }); return false; }
+      ui.toast(m0 ? 'Error actualizado' : 'Error apuntado en «' + S.unit(target).title + '»', { type: 'success' });
+      return true;
+    }
+    const m = ui.modal({
+      title: m0 ? 'Error apuntado' : 'Apuntar un error', subtitle: u0 ? u0.title : 'Lo que fallaste en un ejercicio o un examen de práctica', size: 'sm',
+      body: f.node, beforeClose: UOS.feature.subjects.discardGuard(f),
+      actions: [
+        m0 ? { label: 'Eliminar', kind: 'danger-ghost', icon: 'trash', onClick: function () {
+          const d = S.deleteMistake(u0.id, m0.id);
+          if (d) ui.toast('Error eliminado', { action: { label: 'Deshacer', onClick: function () { S.saveMistake(u0.id, d); } } });
+          m.close(true);
+          return false;
+        } } : null,
+        { spacer: true }, { label: 'Cancelar', kind: 'ghost' },
+        { label: m0 ? 'Guardar' : 'Apuntar', kind: 'primary', primary: true, onClick: save }
+      ].filter(Boolean)
+    });
+  }
+
   /* ── Ficha del tema ──────────────────────────────────────── */
 
   function openSheet(unitId) {
@@ -184,11 +288,22 @@
         };
 
         const study = UOS.feature.study.unitBlock(u);
+        const openM = u.mistakes.filter(function (x) { return !x.resolved; });
+        const doneM = u.mistakes.filter(function (x) { return x.resolved; });
+        const rev = C.reviewInfo(u);
         return el('div', { class: 'unit-sheet' }, [
           el('p', { class: 'unit-sheet__pos', text: 'Tema ' + (idx + 1) + ' de ' + list.length }),
           title,
           statuses,
-          u.statusAt ? el('p', { class: 'muted small', text: 'Estado cambiado ' + U.relTime(u.statusAt) + ' (' + U.fmtStamp(u.statusAt) + ')' }) : null,
+          u.statusAt ? el('p', { class: 'muted small', text: 'Estado cambiado ' + U.relTime(u.statusAt) + ' (' + U.fmtStamp(u.statusAt) + ')' +
+            (rev ? ' · próximo repaso: ' + U.relDay(rev.due).toLowerCase() : '') }) : null,
+
+          section('¿Cómo lo llevas?', u.confidence ? u.confidence + ' de 5' : '', null, confBlock(u)),
+
+          section('Errores', openM.length ? openM.length + ' sin resolver' : (u.mistakes.length ? 'todos resueltos' : ''),
+            ui.button('Apuntar', { icon: 'plus', size: 'sm', kind: 'ghost', onClick: function () { openMistake(u.id); } }),
+            u.mistakes.length ? el('div', { class: 'rows rows--tight' }, openM.concat(doneM).map(function (x) { return mistakeRow(u, x); }))
+              : el('p', { class: 'muted small', text: 'Apunta lo que fallas en ejercicios o exámenes de práctica y márcalo como resuelto cuando ya te salga.' })),
 
           section('Tiempo de estudio', study.count, study.action, study.content),
 
@@ -214,5 +329,5 @@
     });
   }
 
-  UOS.feature.topics = { renderTab, openSheet, removeUnit };
+  UOS.feature.topics = { renderTab, openSheet, removeUnit, openMistake, confChip };
 })();

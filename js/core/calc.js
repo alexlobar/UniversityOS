@@ -227,6 +227,111 @@ UOS.calc = (function () {
     return { mode: 'scheme', ev: ev, need: need };
   }
 
+  /* ── Expediente ────────────────────────────────────────────
+     Media = Σ (créditos × nota) ÷ Σ créditos de las aprobadas CON nota numérica
+     (la fórmula del RD 1125/2003). Las reconocidas sin nota cuentan en créditos,
+     no en la media. La matrícula de honor cuenta con su nota numérica. */
+  function recordStats(list) {
+    let credits = 0, wSum = 0, wCred = 0, sSum = 0, sN = 0, noCredits = 0, recognized = 0, honors = 0;
+    list.forEach(function (r) {
+      credits += r.credits || 0;
+      if (r.recognized) recognized++;
+      if (r.honors) honors++;
+      if (r.grade == null) return;
+      sSum += r.grade; sN++;
+      if (r.credits > 0) { wSum += r.grade * r.credits; wCred += r.credits; } else noCredits++;
+    });
+    return {
+      count: list.length, credits: credits, recognized: recognized, honors: honors, graded: sN, noCredits: noCredits,
+      avg: wCred > 0 ? wSum / wCred : null, simple: sN ? sSum / sN : null, wSum: wSum, wCred: wCred
+    };
+  }
+
+  /**
+   * Media objetivo: qué media hace falta en los créditos que quedan para acabar
+   * con la media que quieres. Supone que todo lo que queda se aprueba con nota
+   * (lo reconocido sin nota no entra en la media). Sin créditos totales, sin objetivo
+   * o sin créditos por delante → null o su motivo; nunca se inventa.
+   */
+  function targetAverage(t) {
+    t = t || transcript();
+    const target = S.settings().targetAverage;
+    if (target == null) return null;
+    if (!t.total) return { target: target, missing: 'total' };
+    const rem = t.remaining;
+    if (!rem) return { target: target, done: true, avg: t.avg, reached: t.avg != null && t.avg >= target - 1e-9 };
+    const all = t.wCred + rem;
+    const need = (target * all - t.wSum) / rem;
+    return {
+      target: target, remaining: rem, need: need,
+      level: need > 10 + 1e-9 ? 'impossible' : need <= 5 + 1e-9 ? 'safe' : 'need',
+      max: (t.wSum + 10 * rem) / all,           // con un 10 en todo lo que queda
+      min: (t.wSum + 5 * rem) / all,            // aprobando todo con un 5
+      inProgress: t.inProgress
+    };
+  }
+
+  /* ── Asistencia ────────────────────────────────────────────
+     Faltas permitidas = las que diga la guía (número), o las que deja el % mínimo
+     sobre las clases totales (las del calendario, o las que se pongan a mano).
+     Solo cuenta las faltas que apuntas: no adivina nada. */
+  function attendance(sid) {
+    const s = S.subject(sid);
+    if (!s) return null;
+    const a = s.attendance, today = U.todayKey();
+    const classes = S.events().filter(function (e) { return e.subjectId === sid && e.kind === 'class'; });
+    const classDays = new Set(classes.map(function (e) { return e.date; }));
+    const held = classes.filter(function (e) { return e.date <= today; }).length;
+    const total = a.total || classes.length || null;
+    const counted = s.absences.filter(function (x) { return a.justifiedCount || !x.justified; }).length;
+    let limit = null;
+    if (a.max != null) limit = a.max;
+    else if (a.minPct != null && total) limit = Math.floor(total * (100 - a.minPct) / 100 + 1e-9);
+    const left = limit != null ? limit - counted : null;
+    // % de asistencia solo con las clases del calendario que ya han pasado.
+    const missedHeld = s.absences.filter(function (x) { return x.date <= today && classDays.has(x.date); }).length;
+    return {
+      absences: s.absences.length, counted: counted, justified: s.absences.filter(function (x) { return x.justified; }).length,
+      limit: limit, left: left, total: total, totalFrom: a.total ? 'manual' : classes.length ? 'calendar' : null,
+      held: held, pct: held ? Math.max(0, held - missedHeld) / held : null,
+      needsTotal: a.max == null && a.minPct != null && !total,
+      level: limit == null ? null : left < 0 ? 'over' : left === 0 ? 'none' : left <= Math.max(1, Math.round(limit * 0.25)) ? 'low' : 'ok'
+    };
+  }
+
+  /** Asignaturas activas cerca del límite de faltas o pasadas, de peor a mejor. */
+  function attendanceAlerts() {
+    const rank = { over: 0, none: 1, low: 2 };
+    return S.subjects({ archived: false }).map(function (s) { return { subject: s, a: attendance(s.id) }; })
+      .filter(function (x) { return x.a && rank[x.a.level] != null; })
+      .sort(function (x, y) { return rank[x.a.level] - rank[y.a.level] || x.a.left - y.a.left; });
+  }
+
+  function transcript() {
+    const list = S.records();
+    const st = S.settings();
+    const res = recordStats(list);
+    const years = [];
+    list.forEach(function (r) {
+      let y = years.find(function (x) { return x.year === r.year; });
+      if (!y) { y = { year: r.year, items: [] }; years.push(y); }
+      y.items.push(r);
+    });
+    years.forEach(function (y) { Object.assign(y, recordStats(y.items)); });
+    const types = {};
+    list.forEach(function (r) { if (r.type) types[r.type] = (types[r.type] || 0) + (r.credits || 0); });
+    res.years = years;
+    res.byType = U.RECORD_TYPES.filter(function (t) { return t.id && types[t.id] != null; })
+      .map(function (t) { return { id: t.id, name: t.name, credits: types[t.id] }; });
+    res.total = st.degreeCredits;
+    res.remaining = st.degreeCredits ? Math.max(0, st.degreeCredits - res.credits) : null;
+    // Créditos de las asignaturas activas que aún no están en el expediente (no es una previsión: solo lo que estás cursando).
+    res.inProgress = S.subjects({ archived: false })
+      .filter(function (s) { return !S.recordOf(s.id); })
+      .reduce(function (n, s) { return n + (s.credits || 0); }, 0);
+    return res;
+  }
+
   /** Calificación en palabras (escala española). No hay matrícula de honor: la concede el profesorado. */
   function gradeLabel(n) {
     const x = r2(n);
@@ -279,9 +384,208 @@ UOS.calc = (function () {
     return { start: start, end: end, days: days, total: total, count: count, subjects: subjects };
   }
 
+  /* ── Repaso espaciado ───────────────────────────────────────
+     Intervalos fijos desde el último estudio o repaso: 1, 3, 7, 14, 30 y 60 días
+     (y luego cada 60). Sale del historial de estados del tema; no mide lo que
+     se recuerda, solo cuándo toca volver a mirarlo. */
+  const REVIEW_DAYS = [1, 3, 7, 14, 30, 60];
+
+  function reviewInfo(u) {
+    if (!DONE[u.status]) return null;
+    // La «racha» empieza la última vez que pasó de sin estudiar/en curso a estudiado o repasado.
+    let i = u.history.length - 1;
+    while (i >= 0 && DONE[u.history[i].s]) i--;
+    const run = u.history.slice(i + 1);
+    const last = run.length ? run[run.length - 1].at : (u.statusAt || u.updatedAt);
+    const stage = Math.max(0, run.length - 1);
+    const lastKey = U.toKey(new Date(last));
+    const due = U.addDays(lastKey, REVIEW_DAYS[Math.min(stage, REVIEW_DAYS.length - 1)]);
+    return { unit: u, stage: stage, last: lastKey, due: due, reviews: stage };
+  }
+
+  /** Temas de asignaturas activas con repaso: los que tocan hasta `until` (hoy por defecto), el más atrasado primero. */
+  function reviews(until) {
+    const limit = until || U.todayKey();
+    const out = [];
+    S.subjects({ archived: false }).forEach(function (s) {
+      S.units(s.id).forEach(function (u) {
+        const r = reviewInfo(u);
+        if (r && r.due <= limit) out.push(r);
+      });
+    });
+    return out.sort(function (a, b) { return a.due < b.due ? -1 : a.due > b.due ? 1 : 0; });
+  }
+
+  /* ── Objetivo semanal ────────────────────────────────────── */
+
+  /** Asignaturas activas con objetivo: minutos registrados esta semana (lunes a domingo) frente al objetivo. */
+  function weekGoals() {
+    const start = U.weekStart(U.todayKey());
+    return S.subjects({ archived: false }).filter(function (s) { return s.weeklyGoal; }).map(function (s) {
+      const t = studyTotals({ subjectId: s.id, from: start, to: U.addDays(start, 6) });
+      return { subject: s, minutes: t.minutes, goal: s.weeklyGoal, pct: Math.min(1, t.minutes / s.weeklyGoal) };
+    });
+  }
+
+  /* ── Plan de estudio ───────────────────────────────────────
+     Reparte los temas sin estudiar de cada examen próximo entre hoy y el día
+     antes del examen, con los minutos libres que el usuario pone para cada día
+     de la semana. Primero lo del examen más cercano. Lo que un tema necesita:
+     lo que te han llevado de media los temas ya estudiados de esa asignatura
+     (si hay al menos 2 con sesiones) o tu estimación; menos lo ya registrado en
+     ese tema. Se recalcula cada vez: lo que no se hace pasa a los días siguientes. */
+  const PLAN_HORIZON = 60;
+  const MIN_CHUNK = 15;
+
+  function topicEstimate(sid, fallback) {
+    const done = S.units(sid).filter(function (u) { return DONE[u.status]; });
+    const mins = done.map(function (u) { return studyTotals({ subjectId: sid, unitId: u.id }).minutes; }).filter(function (m) { return m > 0; });
+    if (mins.length >= 2) {
+      return { minutes: Math.round(mins.reduce(function (a, b) { return a + b; }, 0) / mins.length), source: 'measured', n: mins.length };
+    }
+    return fallback ? { minutes: fallback, source: 'assumed', n: 0 } : null;
+  }
+
+  function plan() {
+    const st = S.settings();
+    if (!st.studyDays || !st.studyDays.some(function (m) { return m > 0; })) return { ready: false, reason: 'days' };
+    const today = U.todayKey();
+    const estimates = {};
+    const missing = [];
+    const tasks = [];
+    const seen = new Set();
+    upcoming({ group: 'exam', days: PLAN_HORIZON }).forEach(function (a) {
+      if (a.date <= today) return;                         // hoy es el examen: ya no hay días antes
+      const deadline = U.addDays(a.date, -1);
+      assessmentUnits(a).units.forEach(function (u) {
+        if (DONE[u.status] || seen.has(u.id)) return;
+        seen.add(u.id);
+        if (!(u.subjectId in estimates)) estimates[u.subjectId] = topicEstimate(u.subjectId, st.topicMinutes);
+        const est = estimates[u.subjectId];
+        if (!est) { if (missing.indexOf(u.subjectId) < 0) missing.push(u.subjectId); return; }
+        const logged = studyTotals({ subjectId: u.subjectId, unitId: u.id }).minutes;
+        const need = Math.max(MIN_CHUNK, Math.ceil((est.minutes - logged) / 5) * 5);
+        tasks.push({ unit: u, assessment: a, deadline: deadline, need: need, left: need, logged: logged });
+      });
+    });
+    if (missing.length) return { ready: false, reason: 'estimate', missing: missing };
+
+    const days = [];
+    const last = tasks.reduce(function (m, t) { return t.deadline > m ? t.deadline : m; }, today);
+    const todayDone = studyTotals({ from: today, to: today }).minutes;
+    for (let d = today; d <= last; d = U.addDays(d, 1)) {
+      const dow = (U.fromKey(d).getDay() + 6) % 7;
+      const cap = st.studyDays[dow];
+      let free = d === today ? Math.max(0, cap - todayDone) : cap;
+      const day = { date: d, cap: cap, free: free, items: [], used: 0 };
+      tasks.forEach(function (t) {
+        if (free < Math.min(MIN_CHUNK, t.left) || t.left <= 0 || t.deadline < d) return;
+        const m = Math.min(free, t.left);
+        day.items.push({ unit: t.unit, assessment: t.assessment, minutes: m, partial: m < t.need, first: t.left === t.need });
+        t.left -= m;
+        free -= m;
+        day.used += m;
+      });
+      days.push(day);
+    }
+    // Lo que no cabe antes de su examen, por examen.
+    const short = [];
+    tasks.forEach(function (t) {
+      if (t.left <= 0) return;
+      let x = short.find(function (s) { return s.assessment.id === t.assessment.id; });
+      if (!x) { x = { assessment: t.assessment, minutes: 0, units: 0 }; short.push(x); }
+      x.minutes += t.left;
+      x.units++;
+    });
+    const total = tasks.reduce(function (n, t) { return n + t.need; }, 0);
+    return { ready: true, days: days, tasks: tasks.length, total: total, short: short, estimates: estimates, todayDone: todayDone };
+  }
+
+  /* ── Rendimiento ───────────────────────────────────────────
+     Puntos débiles SOLO con lo que el usuario ha marcado: su confianza (1–5),
+     sus errores sin resolver y los repasos que tocan cerca de un examen. Cada
+     tema lleva sus motivos escritos; no hay puntuación ni porcentaje de dominio. */
+  const LOW_CONF = 2;
+  const REVIEW_NEAR_EXAM = 14;
+
+  /** Para cada tema, el examen pendiente más cercano en el que entra. */
+  function nextExamByUnit() {
+    const map = {};
+    upcoming({ group: 'exam' }).forEach(function (a) {
+      assessmentUnits(a).units.forEach(function (u) { if (!map[u.id]) map[u.id] = a; });
+    });
+    return map;
+  }
+
+  function weaknesses(opts) {
+    const o = opts || {};
+    const today = U.todayKey();
+    const exams = nextExamByUnit();
+    const out = [];
+    S.subjects({ archived: false }).forEach(function (s) {
+      if (o.subjectId && s.id !== o.subjectId) return;
+      S.units(s.id).forEach(function (u) {
+        const a = exams[u.id] || null;
+        const days = a ? U.daysBetween(today, a.date) : null;
+        const reasons = [];
+        if (u.confidence != null && u.confidence <= LOW_CONF) {
+          reasons.push({ kind: 'conf', text: 'Te pusiste un ' + u.confidence + ' de 5 (' + U.nameOf(U.CONF_LEVELS, u.confidence).toLowerCase() + ')' });
+        }
+        const open = u.mistakes.filter(function (m) { return !m.resolved; }).length;
+        if (open) reasons.push({ kind: 'mistakes', text: U.plural(open, 'error sin resolver', 'errores sin resolver') });
+        const r = reviewInfo(u);
+        if (r && r.due <= today && days != null && days <= REVIEW_NEAR_EXAM) {
+          reasons.push({ kind: 'review', text: 'Toca repasarlo ' + (r.due === today ? 'hoy' : 'desde el ' + U.fmtDate(r.due)) });
+        }
+        if (reasons.length) out.push({ unit: u, subject: s, reasons: reasons, exam: a, days: days, open: open });
+      });
+    });
+    // Primero lo que entra antes en un examen; después, más motivos y menos confianza.
+    return out.sort(function (x, y) {
+      const dx = x.days == null ? Infinity : x.days, dy = y.days == null ? Infinity : y.days;
+      if (dx !== dy) return dx - dy;
+      if (x.reasons.length !== y.reasons.length) return y.reasons.length - x.reasons.length;
+      return (x.unit.confidence || 6) - (y.unit.confidence || 6);
+    });
+  }
+
+  /** Por asignatura activa: temas autoevaluados, con confianza baja y errores sin resolver. */
+  function selfAssessment() {
+    return S.subjects({ archived: false }).map(function (s) {
+      const list = S.units(s.id);
+      const c = { subject: s, units: list.length, rated: 0, low: 0, levels: [0, 0, 0, 0, 0], open: 0, resolved: 0 };
+      list.forEach(function (u) {
+        if (u.confidence) { c.rated++; c.levels[u.confidence - 1]++; if (u.confidence <= LOW_CONF) c.low++; }
+        u.mistakes.forEach(function (m) { if (m.resolved) c.resolved++; else c.open++; });
+      });
+      return c;
+    });
+  }
+
+  /** Notas de una asignatura en orden de fecha, sobre 10. Las que no tienen fecha no entran (se cuentan). */
+  function gradeSeries(sid) {
+    const done = S.assessments(sid).filter(function (a) { return a.status === 'done' && a.grade != null && a.maxGrade > 0; });
+    const points = done.filter(function (a) { return a.date; })
+      .map(function (a) { return { label: a.title || U.nameOf(U.ASSESSMENT_TYPES, a.type), date: a.date, value: a.grade / a.maxGrade * 10, raw: a.grade, max: a.maxGrade, id: a.id }; })
+      .sort(function (x, y) { return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; });
+    return { points: points, undated: done.length - points.length };
+  }
+
+  /** Media del expediente de cada curso, del más antiguo al más reciente (solo cursos con nota). */
+  function yearSeries() {
+    const t = transcript();
+    if (!t) return [];
+    return t.years.filter(function (y) { return y.year && y.avg != null; })
+      .map(function (y) { return { label: 'Curso ' + y.year, short: y.year, value: y.avg, credits: y.credits }; })
+      .sort(function (x, y) { return x.short < y.short ? -1 : 1; });
+  }
+
   return {
+    weaknesses, selfAssessment, gradeSeries, yearSeries, LOW_CONF,
+    reviewInfo, reviews, REVIEW_DAYS, weekGoals, plan,
     isExam, unitCounts, subjectProgress, assessmentUnits, coverage, upcoming, overdue, nextAssessment, studyQueue, grades,
-    evaluation, simulate, compGradeWith, gradeSummary, gradeLabel,
+    evaluation, simulate, compGradeWith, gradeSummary, gradeLabel, transcript, targetAverage,
+    attendance, attendanceAlerts,
     studyTotals, studyWeek
   };
 })();

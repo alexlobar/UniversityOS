@@ -9,21 +9,28 @@ UOS.store = (function () {
   const U = UOS.utils;
   const D = UOS.db;
 
-  // Esquema de las copias exportadas (2: sesiones y eventos; 3: sistema de evaluación y trabajos).
-  // Sube aunque la base de datos no cambie: así una app anterior rechaza la copia
-  // en vez de importarla perdiendo los campos nuevos.
-  const SCHEMA = 3;
+  // Esquema de las copias exportadas (2: sesiones y eventos; 3: sistema de evaluación y trabajos;
+  // 4: expediente y datos del grado; 5: plan de estudio y objetivo semanal; 6: confianza y
+  // errores de cada tema; 7: asistencia, media objetivo y pomodoro; 8: asignaturas arrastradas
+  // y aspecto). Sube aunque la base de datos no cambie: así una app anterior
+  // rechaza la copia en vez de importarla perdiendo los campos nuevos.
+  const SCHEMA = 8;
   const MAX_COMPONENTS = 20;              // bloques del sistema de evaluación de una asignatura
   const MAX_MEMBERS = 12;                 // integrantes de un trabajo en grupo
+  const MAX_MISTAKES = 100;               // errores apuntados por tema
+  const MAX_ABSENCES = 400;               // faltas apuntadas por asignatura
+  const MAX_ATTEMPTS = 20;                // cursos en que se suspendió (asignatura arrastrada)
   const BACKUP_KIND = 'university-os-backup';
-  const COLS = ['subjects', 'units', 'documents', 'notes', 'assessments', 'sessions', 'events'];
-  // Colecciones que no existen sin su asignatura (los eventos sí: su asignatura es opcional).
+  const COLS = ['subjects', 'units', 'documents', 'notes', 'assessments', 'sessions', 'events', 'records'];
+  // Colecciones que no existen sin su asignatura (los eventos y el expediente sí: su asignatura es opcional).
+  const LOOSE_COLS = ['events', 'records'];
   const CHILD_COLS = ['units', 'documents', 'notes', 'assessments', 'sessions'];
   const UNIT_LINKED = ['documents', 'notes', 'sessions'];   // con unitId opcional
   const MAX_SERIES = 60;                  // eventos de una serie semanal (más de un curso)
 
   const state = emptyState();
   const memFiles = new Map();             // archivos en memoria si no se puede guardar
+  const texts = new Map();                // fileId → texto sacado del documento (ver loadTexts)
   const listeners = new Set();
   let saving = true;                      // false: IndexedDB no disponible (modo sin guardado)
   let loadError = null;
@@ -32,13 +39,22 @@ UOS.store = (function () {
   function emptyState() {
     return {
       subjects: new Map(), units: new Map(), documents: new Map(), notes: new Map(), assessments: new Map(),
-      sessions: new Map(), events: new Map(),
-      settings: defaultSettings(), fileIds: new Set(), timer: null
+      sessions: new Map(), events: new Map(), records: new Map(),
+      settings: defaultSettings(), fileIds: new Set(), timer: null,
+      deleted: new Map()                  // 'col:id' → { col, id, at }: lo borrado, para combinar sin resucitarlo
     };
   }
 
   function defaultSettings() {
-    return { name: '', academicYear: '', theme: 'auto', backupEveryDays: 14, lastBackupAt: 0, pinnedFolds: [] };
+    return {
+      name: '', academicYear: '', degreeName: '', degreeCredits: null, theme: 'auto', backupEveryDays: 14, lastBackupAt: 0, pinnedFolds: [],
+      studyDays: null, topicMinutes: null, seenVersion: '', targetAverage: null,
+      pomodoro: { on: false, work: 25, rest: 5, longRest: 15 },
+      // Aspecto de este dispositivo: color principal, letra y densidad; barra del móvil; tarjetas del inicio.
+      look: { accent: 'indigo', text: 'normal', density: 'comfy' },
+      tabbar: U.TABBAR_DEFAULT.slice(),
+      dash: { order: [], hidden: [] }
+    };
   }
 
   /* ── Saneado ─────────────────────────────────────────────────
@@ -81,6 +97,104 @@ UOS.store = (function () {
     return out;
   }
 
+  /** Errores apuntados en un tema (ejercicios, exámenes de práctica…). */
+  function cleanMistakes(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    const now = Date.now();
+    list.forEach(function (m) {
+      const id = m && idOf(m.id);
+      const text = m && txt(m.text, 500).trim();
+      if (!id || !text || seen.has(id) || out.length >= MAX_MISTAKES) return;
+      seen.add(id);
+      out.push({
+        id: id, text: text, fix: txt(m.fix, 1000).trim(), source: txt(m.source, 120).trim(),
+        resolved: !!m.resolved, resolvedAt: m.resolved ? numOrNull(m.resolvedAt, 0, 9e15) : null,
+        at: stamp(m.at, now)
+      });
+    });
+    return out;
+  }
+  const confOf = function (v) { const n = numOrNull(v, 1, 5); return n == null ? null : Math.round(n); };
+
+  /** Asistencia: el límite de la guía docente (faltas o % mínimo) y las faltas apuntadas. */
+  function cleanAttendance(r) {
+    const a = r && typeof r === 'object' ? r : {};
+    const int = function (v, min, max) { const n = numOrNull(v, min, max); return n == null ? null : Math.round(n); };
+    return {
+      max: int(a.max, 0, 300),            // faltas permitidas
+      minPct: numOrNull(a.minPct, 1, 100),  // o asistencia mínima, en %
+      total: int(a.total, 1, 500),        // clases en total (si no salen del calendario)
+      justifiedCount: a.justifiedCount !== false
+    };
+  }
+  function cleanAbsences(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    const now = Date.now();
+    list.forEach(function (x) {
+      const id = x && idOf(x.id);
+      if (!id || seen.has(id) || !U.isKey(x.date) || out.length >= MAX_ABSENCES) return;
+      seen.add(id);
+      out.push({ id: id, date: x.date, justified: !!x.justified, note: txt(x.note, 200).trim(), at: stamp(x.at, now) });
+    });
+    return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  }
+
+  /** Cursos en que la asignatura no se aprobó y se arrastró al siguiente: la nota y lo que había. */
+  function cleanAttempts(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    const now = Date.now();
+    list.forEach(function (x) {
+      const id = x && idOf(x.id);
+      if (!id || seen.has(id) || out.length >= MAX_ATTEMPTS) return;
+      seen.add(id);
+      out.push({
+        id: id,
+        year: U.academicYear(x.year),
+        grade: x.noShow ? null : numOrNull(x.grade, 0, 10),
+        noShow: !!x.noShow,                       // no presentado
+        absences: Math.round(numOrNull(x.absences, 0, MAX_ABSENCES) || 0),
+        blocks: (Array.isArray(x.blocks) ? x.blocks : []).slice(0, MAX_COMPONENTS).map(function (b) {
+          return { name: txt(b && b.name, 80).trim() || 'Bloque', grade: numOrNull(b && b.grade, 0, 10) };
+        }),
+        at: stamp(x.at, now)
+      });
+    });
+    return out.sort(function (a, b) { return a.at - b.at; });
+  }
+
+  function cleanLook(r) {
+    const l = r && typeof r === 'object' ? r : {};
+    return {
+      accent: pick(l.accent, U.ACCENTS, 'indigo'),
+      text: pick(l.text, U.TEXT_SIZES, 'normal'),
+      density: pick(l.density, U.DENSITIES, 'comfy')
+    };
+  }
+  /** Los 4 botones de la barra del móvil (Ajustes va siempre al final). */
+  function cleanTabbar(list) {
+    const ok = Array.isArray(list) ? list.filter(function (id, i) { return U.byId(U.NAV_ITEMS, id) && list.indexOf(id) === i; }) : [];
+    return ok.length === U.TABBAR_DEFAULT.length ? ok : U.TABBAR_DEFAULT.slice();
+  }
+  function cleanDash(r) {
+    const d = r && typeof r === 'object' ? r : {};
+    const ids = function (list) {
+      return Array.isArray(list) ? list.filter(function (id, i) { return U.byId(U.DASH_CARDS, id) && list.indexOf(id) === i; }) : [];
+    };
+    return { order: ids(d.order), hidden: ids(d.hidden) };
+  }
+
+  function cleanPomodoro(r) {
+    const p = r && typeof r === 'object' ? r : {};
+    const int = function (v, min, max, def) { const n = numOrNull(v, min, max); return n == null ? def : Math.round(n); };
+    return { on: !!p.on, work: int(p.work, 5, 120, 25), rest: int(p.rest, 1, 60, 5), longRest: int(p.longRest, 0, 60, 15) };
+  }
+
   function cleanMembers(list) {
     if (!Array.isArray(list)) return [];
     const out = [];
@@ -107,8 +221,12 @@ UOS.store = (function () {
         credits: numOrNull(r.credits, 0, 60),
         semester: pick(r.semester, U.SEMESTERS, ''),
         archived: !!r.archived,
+        weeklyGoal: numOrNull(r.weeklyGoal, 1, 6000),          // minutos de estudio a la semana (objetivo propio)
         evaluation: cleanEvaluation(r.evaluation),
         evaluationNotes: txt(r.evaluationNotes, 2000),
+        attendance: cleanAttendance(r.attendance),
+        absences: cleanAbsences(r.absences),
+        attempts: cleanAttempts(r.attempts),
         order: order(r.order),
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
@@ -129,6 +247,13 @@ UOS.store = (function () {
         status: pick(r.status, U.UNIT_STATUS, 'pending'),
         statusAt: numOrNull(r.statusAt, 0, 9e15),
         history: history,
+        confidence: confOf(r.confidence),                   // autoevaluación 1–5 del usuario (null = sin poner)
+        confidenceAt: confOf(r.confidence) == null ? null : numOrNull(r.confidenceAt, 0, 9e15),
+        confidenceLog: Array.isArray(r.confidenceLog) ? r.confidenceLog
+          .filter(function (h) { return h && confOf(h.v) != null; })
+          .map(function (h) { return { v: confOf(h.v), at: stamp(h.at, now) }; })
+          .slice(-20) : [],
+        mistakes: cleanMistakes(r.mistakes),
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
       };
@@ -223,6 +348,32 @@ UOS.store = (function () {
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
       };
+    },
+    /* Expediente: una asignatura aprobada. Con nota (0-10) o reconocida sin nota
+       (cuenta en créditos, no en la media). */
+    records: function (r) {
+      const name = r && txt(r.name, 160).trim();
+      if (!name || !idOf(r.id)) return null;
+      const now = Date.now();
+      const recognized = !!r.recognized;
+      const grade = recognized ? null : numOrNull(r.grade, 0, 10);
+      return {
+        id: idOf(r.id),
+        subjectId: idOf(r.subjectId) || null,
+        name: name,
+        code: txt(r.code, 40).trim(),
+        credits: numOrNull(r.credits, 0, 60),
+        grade: grade,
+        recognized: recognized,
+        honors: grade != null && grade >= 9 && !!r.honors,
+        year: U.academicYear(r.year),
+        semester: pick(r.semester, U.SEMESTERS, ''),
+        type: pick(r.type, U.RECORD_TYPES, ''),
+        call: pick(r.call, U.CALLS, ''),
+        notes: txt(r.notes, 2000),
+        createdAt: stamp(r.createdAt, now),
+        updatedAt: stamp(r.updatedAt, now)
+      };
     }
   };
 
@@ -232,12 +383,17 @@ UOS.store = (function () {
     const started = stamp(r.startedAt, 0);
     if (!started) return null;
     const pausedAt = stamp(r.pausedAt, 0);
+    const p = r.pomo && typeof r.pomo === 'object' ? cleanPomodoro(r.pomo) : null;
+    const paused = pausedAt && pausedAt >= started ? pausedAt : null;
     return {
       subjectId: idOf(r.subjectId),
       unitId: idOf(r.unitId) || null,
       startedAt: started,
-      pausedAt: pausedAt && pausedAt >= started ? pausedAt : null,
-      pausedMs: Math.max(0, Number(r.pausedMs) || 0)
+      pausedAt: paused,
+      pausedMs: Math.max(0, Number(r.pausedMs) || 0),
+      // Por bloques (pomodoro): duraciones de cuando empezó y bloques ya terminados.
+      pomo: p ? { work: p.work, rest: p.rest, longRest: p.longRest, blocks: Math.max(0, Math.round(Number(r.pomo.blocks) || 0)) } : null,
+      breakUntil: paused ? stamp(r.breakUntil, 0) || null : null
     };
   }
 
@@ -246,12 +402,68 @@ UOS.store = (function () {
     const s = defaultSettings();
     s.name = txt(r.name, 60).trim();
     s.academicYear = txt(r.academicYear, 20).trim();
+    s.degreeName = txt(r.degreeName, 120).trim();
+    s.degreeCredits = numOrNull(r.degreeCredits, 1, 600);
+    // Plan de estudio: minutos libres de lunes a domingo (null = sin poner) y la estimación por tema.
+    s.studyDays = Array.isArray(r.studyDays) && r.studyDays.length === 7
+      ? r.studyDays.map(function (m) { return numOrNull(m, 0, 720) || 0; }) : null;
+    s.topicMinutes = numOrNull(r.topicMinutes, 5, 1200);
+    s.targetAverage = numOrNull(r.targetAverage, 5, 10);   // la media del expediente que quieres conseguir
+    s.pomodoro = cleanPomodoro(r.pomodoro);
+    s.look = cleanLook(r.look);
+    s.tabbar = cleanTabbar(r.tabbar);
+    s.dash = cleanDash(r.dash);
+    s.seenVersion = txt(r.seenVersion, 20);
     s.theme = ['auto', 'light', 'dark'].indexOf(r.theme) > -1 ? r.theme : 'auto';
     s.backupEveryDays = [0, 7, 14, 30].indexOf(r.backupEveryDays) > -1 ? r.backupEveryDays : 14;
     s.lastBackupAt = stamp(r.lastBackupAt, 0);
     s.pinnedFolds = Array.isArray(r.pinnedFolds)
       ? r.pinnedFolds.filter(function (x) { return typeof x === 'string'; }).slice(0, 20) : [];
+    // Al combinar con otro dispositivo: cuándo cambió por última vez lo que se comparte (SHARED_SETTINGS).
+    s.updatedAt = stamp(r.updatedAt, 0);
+    s.lastSyncAt = stamp(r.lastSyncAt, 0);
     return s;
+  }
+
+  /* Lo que se lleva al combinar. El tema y el aspecto (color, letra, barra del
+     móvil, inicio), lo plegado, las fechas de copia y la versión vista son de cada dispositivo. */
+  const SHARED_SETTINGS = ['name', 'academicYear', 'degreeName', 'degreeCredits', 'studyDays', 'topicMinutes', 'backupEveryDays', 'targetAverage', 'pomodoro'];
+
+  /* ── Registro de borrados ────────────────────────────────── */
+
+  const DELETED_DAYS = 400, MAX_DELETED = 5000;
+
+  function cleanDeleted(list) {
+    const out = new Map();
+    const min = Date.now() - DELETED_DAYS * 86400000;
+    (Array.isArray(list) ? list : []).forEach(function (t) {
+      if (!t || COLS.indexOf(t.col) < 0 || !idOf(t.id)) return;
+      const at = stamp(t.at, 0);
+      if (at < min) return;
+      const k = t.col + ':' + t.id, o = out.get(k);
+      if (!o || at > o.at) out.set(k, { col: t.col, id: idOf(t.id), at: at });
+    });
+    return out;
+  }
+  function deletedList(map) {
+    const list = Array.from((map || state.deleted).values()).sort(function (a, b) { return b.at - a.at; });
+    return list.slice(0, MAX_DELETED);
+  }
+  function persistDeleted() {
+    write('meta', function (s) { s.meta.put({ key: 'deleted', value: deletedList() }); });
+  }
+  /** Apunta lo borrado: pares [colección, id]. */
+  function tomb(pairs) {
+    if (!pairs.length) return;
+    const now = Date.now();
+    pairs.forEach(function (x) { state.deleted.set(x[0] + ':' + x[1], { col: x[0], id: x[1], at: now }); });
+    persistDeleted();
+  }
+  /** Deshacer un borrado: ya no cuenta como borrado. */
+  function untomb(col, ids) {
+    let n = 0;
+    ids.forEach(function (id) { if (state.deleted.delete(col + ':' + id)) n++; });
+    if (n) persistDeleted();
   }
 
   /**
@@ -282,9 +494,11 @@ UOS.store = (function () {
       // Un bloque que ya no está en el sistema de evaluación de su asignatura se suelta.
       if (a.componentId && !componentOk(st.subjects.get(a.subjectId), a.componentId)) { a.componentId = null; changed.push(['assessments', a]); }
     });
-    // Un evento de una asignatura que ya no existe se queda, sin asignatura.
-    st.events.forEach(function (e) {
-      if (e.subjectId && !st.subjects.has(e.subjectId)) { e.subjectId = null; changed.push(['events', e]); }
+    // Un evento o una línea del expediente de una asignatura que ya no existe se queda, sin asignatura.
+    LOOSE_COLS.forEach(function (c) {
+      st[c].forEach(function (e) {
+        if (e.subjectId && !st.subjects.has(e.subjectId)) { e.subjectId = null; changed.push([c, e]); }
+      });
     });
     let timerFixed = false;
     if (st.timer && !st.subjects.has(st.timer.subjectId)) { st.timer = null; timerFixed = true; }
@@ -356,11 +570,12 @@ UOS.store = (function () {
     const metaOf = function (key) { const m = meta.find(function (x) { return x && x.key === key; }); return m ? m.value : null; };
     state.settings = cleanSettings(metaOf('settings'));
     state.timer = cleanTimer(metaOf('timer'));
+    state.deleted = cleanDeleted(metaOf('deleted'));
     state.fileIds = new Set(res[COLS.length + 1] || []);
 
     const fixes = repair(state);
     if (fixes.removed.length || fixes.changed.length) {
-      write(CHILD_COLS.concat(['events']), function (st) {
+      write(CHILD_COLS.concat(LOOSE_COLS), function (st) {
         fixes.removed.forEach(function (x) { st[x[0]].delete(x[1]); });
         fixes.changed.forEach(function (x) { st[x[0]].put(x[1]); });
       });
@@ -434,6 +649,75 @@ UOS.store = (function () {
     return rec;
   }
 
+  /* ── Asistencia ──────────────────────────────────────────── */
+
+  /** El límite de faltas de la asignatura (patch de { max, minPct, total, justifiedCount }). */
+  function setAttendance(sid, patch) {
+    const s = state.subjects.get(sid);
+    if (!s) return null;
+    return saveRaw('subjects', CLEAN.subjects(Object.assign({}, s, { attendance: Object.assign({}, s.attendance, patch), updatedAt: Date.now() })));
+  }
+
+  /**
+   * Arrastrar una asignatura suspendida al curso siguiente. o: { year, grade, noShow,
+   * blocks: [{ id, name, grade }] (las notas de cada bloque, ya calculadas), fresh, keep: [id de bloque] }.
+   * Guarda el intento (nota, faltas y bloques). Con fresh: los bloques vuelven a estar sin nota
+   * (salvo los de keep, que se quedan con la suya), las evaluaciones hechas dejan de contar
+   * para la nota (siguen en la lista) y las faltas empiezan de cero.
+   * Devuelve lo que había antes ({ subject, assessments }) para poder deshacer.
+   */
+  function carrySubject(sid, o) {
+    const s = state.subjects.get(sid);
+    if (!s) return null;
+    o = o || {};
+    const now = Date.now();
+    const blocks = Array.isArray(o.blocks) ? o.blocks : [];
+    const next = Object.assign({}, s, {
+      attempts: s.attempts.concat([{ id: U.uid(), year: o.year, grade: o.grade, noShow: !!o.noShow, absences: s.absences.length, blocks: blocks, at: now }]),
+      updatedAt: now
+    });
+    const before = { subject: s, assessments: [] };
+    if (o.fresh) {
+      const keep = new Set(o.keep || []);
+      next.evaluation = s.evaluation.map(function (c) {
+        const b = blocks.find(function (x) { return x.id === c.id; });
+        return Object.assign({}, c, { grade: keep.has(c.id) && b && b.grade != null ? b.grade : null });
+      });
+      next.absences = [];
+      bySubject('assessments', sid).forEach(function (a) {
+        if (!a.componentId || a.status !== 'done') return;
+        before.assessments.push(a);
+        saveRaw('assessments', Object.assign({}, a, { componentId: null, updatedAt: now }));
+      });
+    }
+    saveRaw('subjects', CLEAN.subjects(next));
+    return before;
+  }
+
+  /** Apunta o cambia una falta. Con un id que no existe la crea con ese id (sirve para deshacer). */
+  function saveAbsence(sid, data) {
+    const s = state.subjects.get(sid);
+    if (!s || !U.isKey(data.date)) return null;
+    const now = Date.now();
+    const list = s.absences.slice();
+    const i = data.id ? list.findIndex(function (x) { return x.id === data.id; }) : -1;
+    if (i < 0 && list.length >= MAX_ABSENCES) return null;
+    const prev = i > -1 ? list[i] : { id: data.id || U.uid(), at: now };
+    const a = Object.assign({}, prev, data, { id: prev.id });
+    if (i > -1) list[i] = a; else list.push(a);
+    const rec = saveRaw('subjects', CLEAN.subjects(Object.assign({}, s, { absences: list, updatedAt: now })));
+    return rec.absences.find(function (x) { return x.id === a.id; }) || null;
+  }
+
+  /** Borra una falta. Devuelve la borrada, para deshacer con saveAbsence. */
+  function deleteAbsence(sid, aid) {
+    const s = state.subjects.get(sid);
+    const a = s && s.absences.find(function (x) { return x.id === aid; });
+    if (!a) return null;
+    saveRaw('subjects', Object.assign({}, s, { absences: s.absences.filter(function (x) { return x.id !== aid; }), updatedAt: Date.now() }));
+    return a;
+  }
+
   /** Lo que se borraría con la asignatura: para la confirmación. */
   function footprint(sid) {
     const docs = bySubject('documents', sid);
@@ -457,15 +741,21 @@ UOS.store = (function () {
     const fileIds = bySubject('documents', sid).map(function (d) { return d.fileId; }).filter(Boolean);
     const stopTimer = !!state.timer && state.timer.subjectId === sid;
 
+    // Su línea del expediente no se borra: se queda, sin asignatura.
+    const recs = bySubject('records', sid).map(function (r) { return Object.assign({}, r, { subjectId: null }); });
+
     state.subjects.delete(sid);
     cols.forEach(function (c) { kids[c].forEach(function (id) { state[c].delete(id); }); });
+    recs.forEach(function (r) { state.records.set(r.id, r); });
     fileIds.forEach(function (f) { state.fileIds.delete(f); memFiles.delete(f); });
     if (stopTimer) state.timer = null;
+    tomb([['subjects', sid]].concat([].concat.apply([], cols.map(function (c) { return kids[c].map(function (id) { return [c, id]; }); }))));
     changed('subjects', sid);
 
-    return write(['subjects', 'files', 'meta'].concat(cols), function (s) {
+    return write(['subjects', 'files', 'meta', 'records'].concat(cols), function (s) {
       s.subjects.delete(sid);
       cols.forEach(function (c) { kids[c].forEach(function (id) { s[c].delete(id); }); });
+      recs.forEach(function (r) { s.records.put(r); });
       fileIds.forEach(function (f) { s.files.delete(f); });
       if (stopTimer) s.meta.put({ key: 'timer', value: null });
     });
@@ -503,7 +793,7 @@ UOS.store = (function () {
     return saveRaw('units', rec);
   }
 
-  /** El estado lo decide el usuario; se guarda cuándo cambió, para el repaso espaciado futuro. */
+  /** El estado lo decide el usuario; se guarda cuándo cambió (el historial sirve para el repaso espaciado). */
   function setUnitStatus(id, status) {
     const u = state.units.get(id);
     if (!u || u.status === status || !U.byId(U.UNIT_STATUS, status)) return null;
@@ -512,6 +802,54 @@ UOS.store = (function () {
       status: status, statusAt: now, updatedAt: now,
       history: u.history.concat([{ s: status, at: now }]).slice(-30)
     }));
+  }
+
+  /** Repaso hecho: queda en el historial aunque el tema ya estuviera «Repasado». */
+  function reviewUnit(id) {
+    const u = state.units.get(id);
+    if (!u) return null;
+    const now = Date.now();
+    return saveRaw('units', Object.assign({}, u, {
+      status: 'reviewed', statusAt: now, updatedAt: now,
+      history: u.history.concat([{ s: 'reviewed', at: now }]).slice(-30)
+    }));
+  }
+
+  /** Autoevaluación del usuario (1–5) o null para quitarla. Cada valor queda en su historial. */
+  function setUnitConfidence(id, v) {
+    const u = state.units.get(id);
+    if (!u) return null;
+    const now = Date.now();
+    const n = v == null ? null : confOf(v);
+    return saveRaw('units', CLEAN.units(Object.assign({}, u, {
+      confidence: n, confidenceAt: n == null ? null : now, updatedAt: now,
+      confidenceLog: n == null ? u.confidenceLog : u.confidenceLog.concat([{ v: n, at: now }])
+    })));
+  }
+
+  /** Crea o cambia un error del tema. Con un id que no existe lo crea con ese id (sirve para deshacer). */
+  function saveMistake(unitId, data) {
+    const u = state.units.get(unitId);
+    if (!u) return null;
+    const now = Date.now();
+    const list = u.mistakes.slice();
+    const i = data.id ? list.findIndex(function (m) { return m.id === data.id; }) : -1;
+    if (i < 0 && list.length >= MAX_MISTAKES) return null;
+    const prev = i > -1 ? list[i] : { id: data.id || U.uid(), at: now, resolved: false };
+    const m = Object.assign({}, prev, data, { id: prev.id });
+    if (m.resolved && !prev.resolved) m.resolvedAt = now;
+    if (i > -1) list[i] = m; else list.push(m);
+    const rec = saveRaw('units', CLEAN.units(Object.assign({}, u, { mistakes: list, updatedAt: now })));
+    return rec ? rec.mistakes.find(function (x) { return x.id === m.id; }) || null : null;
+  }
+
+  /** Borra un error. Devuelve el borrado, para deshacer con saveMistake. */
+  function deleteMistake(unitId, mid) {
+    const u = state.units.get(unitId);
+    const m = u && u.mistakes.find(function (x) { return x.id === mid; });
+    if (!m) return null;
+    saveRaw('units', Object.assign({}, u, { mistakes: u.mistakes.filter(function (x) { return x.id !== mid; }), updatedAt: Date.now() }));
+    return m;
   }
 
   function moveUnit(id, dir) {
@@ -553,6 +891,7 @@ UOS.store = (function () {
       recs.push(['assessments', n]);
     });
     state.units.delete(id);
+    tomb([['units', id]]);
     const timerUnit = !!state.timer && state.timer.unitId === id;
     if (timerUnit) state.timer = Object.assign({}, state.timer, { unitId: null });
     changed('units', id);
@@ -569,6 +908,7 @@ UOS.store = (function () {
     const u = snap.unit;
     const recs = [['units', u]];
     state.units.set(u.id, u);
+    untomb('units', [u.id]);
     UNIT_LINKED.forEach(function (c) {
       (snap[c] || []).forEach(function (rid) {
         const r = state[c].get(rid);
@@ -646,10 +986,12 @@ UOS.store = (function () {
     const fileId = d.fileId || U.uid();
     const rec = CLEAN.documents(Object.assign({}, d, { fileId: fileId, mime: file.type || d.mime, size: file.size, updatedAt: Date.now() }));
     let ok = true;
+    texts.delete(fileId);                  // el texto sacado era del archivo anterior
     if (saving) {
-      ok = await write(['documents', 'files'], function (s) {
+      ok = await write(['documents', 'files', 'texts'], function (s) {
         s.files.put({ id: fileId, blob: file });
         s.documents.put(rec);
+        s.texts.delete(fileId);
       });
     } else {
       memFiles.set(fileId, file);
@@ -671,11 +1013,12 @@ UOS.store = (function () {
     const d = state.documents.get(id);
     if (!d) return Promise.resolve(false);
     state.documents.delete(id);
-    if (d.fileId) { state.fileIds.delete(d.fileId); memFiles.delete(d.fileId); }
+    if (d.fileId) { state.fileIds.delete(d.fileId); memFiles.delete(d.fileId); texts.delete(d.fileId); }
+    tomb([['documents', id]]);
     changed('documents', id);
-    return write(['documents', 'files'], function (s) {
+    return write(['documents', 'files', 'texts'], function (s) {
       s.documents.delete(id);
-      if (d.fileId) s.files.delete(d.fileId);
+      if (d.fileId) { s.files.delete(d.fileId); s.texts.delete(d.fileId); }
     });
   }
 
@@ -695,6 +1038,7 @@ UOS.store = (function () {
     const n = state.notes.get(id);
     if (!n) return null;
     state.notes.delete(id);
+    tomb([['notes', id]]);
     changed('notes', id);
     write('notes', function (s) { s.notes.delete(id); });
     return n;
@@ -723,6 +1067,7 @@ UOS.store = (function () {
     const a = state.assessments.get(id);
     if (!a) return null;
     state.assessments.delete(id);
+    tomb([['assessments', id]]);
     changed('assessments', id);
     write('assessments', function (s) { s.assessments.delete(id); });
     return a;
@@ -756,13 +1101,15 @@ UOS.store = (function () {
     return rec ? saveRaw('events', rec) : null;
   }
 
-  /** Crea el evento y sus repeticiones semanales hasta `until` (incluido), como una serie. */
-  function addEventSeries(data, until) {
+  /** Crea el evento y sus repeticiones semanales hasta `until` (incluido), como una serie.
+      skip: días (Set de claves) que se saltan, como los no lectivos. */
+  function addEventSeries(data, until, skip) {
     if (!U.isKey(data.date) || !U.isKey(until) || until < data.date) return [];
     const now = Date.now();
     const seriesId = U.uid();
     const recs = [];
-    for (let d = data.date; d <= until && recs.length < MAX_SERIES; d = U.addDays(d, 7)) {
+    for (let d = data.date, n = 0; d <= until && n < MAX_SERIES; d = U.addDays(d, 7), n++) {
+      if (skip && skip.has(d)) continue;
       const r = cleanEvent(Object.assign({}, data, { id: U.uid(), date: d, seriesId: seriesId, createdAt: now, updatedAt: now }));
       if (r) recs.push(r);
     }
@@ -772,14 +1119,50 @@ UOS.store = (function () {
     return recs;
   }
 
+  /* ── Expediente ──────────────────────────────────────────── */
+
+  /** Por curso (el más reciente primero; sin curso, al final) y nombre. */
+  function records() {
+    return values('records').sort(function (a, b) {
+      if (a.year !== b.year) return !a.year ? 1 : !b.year ? -1 : a.year < b.year ? 1 : -1;
+      return a.name.localeCompare(b.name, 'es');
+    });
+  }
+  function recordOf(sid) { return sid ? values('records').find(function (r) { return r.subjectId === sid; }) || null : null; }
+
+  function cleanRecord(data) {
+    const rec = CLEAN.records(data);
+    if (rec && rec.subjectId && !state.subjects.has(rec.subjectId)) rec.subjectId = null;
+    return rec;
+  }
+
+  function saveRecord(data) {
+    const now = Date.now();
+    const prev = data.id ? state.records.get(data.id) : null;
+    const rec = cleanRecord(Object.assign({}, prev || { createdAt: now }, data, { id: prev ? prev.id : U.uid(), updatedAt: now }));
+    return rec ? saveRaw('records', rec) : null;
+  }
+
+  /** Alta de varias de golpe (pegadas del expediente de la universidad), en una transacción. */
+  function addRecords(list) {
+    const now = Date.now();
+    const recs = list.map(function (d) { return cleanRecord(Object.assign({}, d, { id: U.uid(), createdAt: now, updatedAt: now })); }).filter(Boolean);
+    if (!recs.length) return [];
+    recs.forEach(function (r) { state.records.set(r.id, r); });
+    changed('records');
+    write('records', function (s) { recs.forEach(function (r) { s.records.put(r); }); });
+    return recs;
+  }
+
   /* ── Borrar y deshacer (genérico) ────────────────────────── */
 
   /** Borra varios registros de una colección sin hijos. Devuelve los borrados (para deshacer). */
   function deleteMany(col, ids) {
-    if (['sessions', 'events', 'notes', 'assessments'].indexOf(col) < 0) return [];
+    if (['sessions', 'events', 'notes', 'assessments', 'records'].indexOf(col) < 0) return [];
     const recs = ids.map(function (id) { return state[col].get(id); }).filter(Boolean);
     if (!recs.length) return [];
     recs.forEach(function (r) { state[col].delete(r.id); });
+    tomb(recs.map(function (r) { return [col, r.id]; }));
     changed(col);
     write(col, function (s) { recs.forEach(function (r) { s[col].delete(r.id); }); });
     return recs;
@@ -792,13 +1175,14 @@ UOS.store = (function () {
     if (COLS.indexOf(col) < 0 || !recs || !recs.length) return;
     const ok = recs.map(function (rec) {
       if (col === 'subjects') return rec;
-      if (col === 'events') return rec.subjectId && !state.subjects.has(rec.subjectId) ? Object.assign({}, rec, { subjectId: null }) : rec;
+      if (LOOSE_COLS.indexOf(col) > -1) return rec.subjectId && !state.subjects.has(rec.subjectId) ? Object.assign({}, rec, { subjectId: null }) : rec;
       if (!state.subjects.has(rec.subjectId)) return null;
       if (rec.unitId && !unitBelongs(rec.unitId, rec.subjectId)) return Object.assign({}, rec, { unitId: null });
       return rec;
     }).filter(Boolean);
     if (!ok.length) return;
     ok.forEach(function (r) { state[col].set(r.id, r); });
+    untomb(col, ok.map(function (r) { return r.id; }));
     changed(col);
     write(col, function (s) { ok.forEach(function (r) { s[col].put(r); }); });
   }
@@ -814,9 +1198,32 @@ UOS.store = (function () {
   /** Empieza a contar. Solo hay un cronómetro: si ya hay uno, devuelve null. */
   function startTimer(sid, unitId) {
     if (state.timer || !state.subjects.has(sid)) return null;
-    state.timer = { subjectId: sid, unitId: unitBelongs(unitId, sid) ? unitId : null, startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
+    const p = state.settings.pomodoro;
+    state.timer = {
+      subjectId: sid, unitId: unitBelongs(unitId, sid) ? unitId : null, startedAt: Date.now(), pausedAt: null, pausedMs: 0,
+      pomo: p.on ? { work: p.work, rest: p.rest, longRest: p.longRest, blocks: 0 } : null, breakUntil: null
+    };
     persistTimer();
     return state.timer;
+  }
+
+  /**
+   * Por bloques: si el bloque en curso ya ha terminado, para el cronómetro en el
+   * momento exacto en que terminó (aunque la app estuviera cerrada: no cuenta de
+   * más) y empieza el descanso. Devuelve { n, at, rest, long } o null.
+   */
+  function endTimerBlock(now) {
+    const t = state.timer;
+    if (!t || !t.pomo || t.pausedAt) return null;
+    const n = t.pomo.blocks + 1;
+    const blockMs = t.pomo.work * 60000;
+    if (timerElapsed(t, now) < n * blockMs) return null;
+    const at = t.startedAt + t.pausedMs + n * blockMs;
+    const long = t.pomo.longRest > 0 && n % 4 === 0;
+    const rest = long ? t.pomo.longRest : t.pomo.rest;
+    state.timer = Object.assign({}, t, { pausedAt: at, breakUntil: at + rest * 60000, pomo: Object.assign({}, t.pomo, { blocks: n }) });
+    persistTimer();
+    return { n: n, at: at, rest: rest, long: long };
   }
   function pauseTimer() {
     const t = state.timer;
@@ -827,7 +1234,7 @@ UOS.store = (function () {
   function resumeTimer() {
     const t = state.timer;
     if (!t || !t.pausedAt) return;
-    state.timer = Object.assign({}, t, { pausedMs: t.pausedMs + Math.max(0, Date.now() - t.pausedAt), pausedAt: null });
+    state.timer = Object.assign({}, t, { pausedMs: t.pausedMs + Math.max(0, Date.now() - t.pausedAt), pausedAt: null, breakUntil: null });
     persistTimer();
   }
   /** Cambia la asignatura o el tema del cronómetro en marcha. */
@@ -852,7 +1259,11 @@ UOS.store = (function () {
   /* ── Ajustes ─────────────────────────────────────────────── */
 
   function updateSettings(patch) {
-    state.settings = cleanSettings(Object.assign({}, state.settings, patch));
+    const prev = state.settings;
+    const next = cleanSettings(Object.assign({}, prev, patch));
+    // Solo cuenta como cambio para el otro dispositivo si cambia algo que se comparte.
+    if (SHARED_SETTINGS.some(function (k) { return JSON.stringify(next[k]) !== JSON.stringify(prev[k]); })) next.updatedAt = Date.now();
+    state.settings = next;
     changed('settings');
     write('meta', function (s) { s.meta.put({ key: 'settings', value: state.settings }); });
     return state.settings;
@@ -869,9 +1280,11 @@ UOS.store = (function () {
       schema: SCHEMA,
       app: U.VERSION,
       exportedAt: new Date().toISOString(),
-      note: 'Copia de University OS: asignaturas (con su sistema de evaluación), temas, apuntes, evaluaciones y trabajos, sesiones de estudio, eventos, ajustes ' +
+      note: 'Copia de University OS: asignaturas (con su sistema de evaluación), temas, apuntes, evaluaciones y trabajos, sesiones de estudio, eventos, expediente, ajustes ' +
         'y la lista de documentos. El contenido de los documentos solo va en la copia completa (.zip).',
-      data: data
+      data: data,
+      // Lo borrado (colección, id, cuándo): al combinar en otro dispositivo, se borra allí también.
+      deleted: deletedList()
     };
   }
 
@@ -905,7 +1318,7 @@ UOS.store = (function () {
         if (idOf(fid) && typeof obj.files[fid] === 'string' && obj.files[fid].length < 600) files[fid] = obj.files[fid];
       });
     }
-    return { state: st, counts: counts, exportedAt: obj.exportedAt || '', files: files };
+    return { state: st, counts: counts, exportedAt: obj.exportedAt || '', files: files, deleted: cleanDeleted(obj.deleted) };
   }
 
   /**
@@ -914,21 +1327,95 @@ UOS.store = (function () {
    * navegador siguen abriéndose; los demás se marcan como no disponibles.
    */
   async function importData(parsed) {
-    const st = parsed.state;
+    return replaceAll(parsed.state, parsed.deleted || new Map(), null);
+  }
+
+  /** Escribe un estado entero (importar o combinar) en una transacción y lo pone en memoria. */
+  async function replaceAll(st, deleted, timer) {
     const ok = await write(COLS.concat(['meta']), function (s) {
       COLS.forEach(function (c) {
         s[c].clear();
         st[c].forEach(function (r) { s[c].put(r); });
       });
       s.meta.put({ key: 'settings', value: st.settings });
-      s.meta.put({ key: 'timer', value: null });   // un cronómetro de los datos anteriores no tiene sentido
+      s.meta.put({ key: 'timer', value: timer });
+      s.meta.put({ key: 'deleted', value: deletedList(deleted) });
     });
     if (!ok) return false;
     COLS.forEach(function (c) { state[c] = st[c]; });
     state.settings = st.settings;
-    state.timer = null;
+    state.timer = timer;
+    state.deleted = deleted;
     changed('all');
     return true;
+  }
+
+  /**
+   * Combina una copia de otro dispositivo con lo de este, sin reemplazar nada:
+   * - de cada registro (por su id) se queda la versión cambiada más tarde;
+   * - lo borrado en cualquiera de los dos se borra, salvo que se cambiara después;
+   * - una asignatura borrada vuelve si en el otro se le añadió algo después;
+   * - ajustes compartidos: los cambiados más tarde. El cronómetro y los archivos son de cada dispositivo.
+   * Sin escribir nada: devuelve el estado resultante y qué cambia.
+   */
+  function planMerge(parsed) {
+    const R = parsed.state;
+    const del = new Map(state.deleted);
+    (parsed.deleted || new Map()).forEach(function (t, k) { const o = del.get(k); if (!o || t.at > o.at) del.set(k, t); });
+    const st = emptyState();
+    const fromOther = new Set();            // 'col:id' que gana la versión de la copia
+    const dropped = new Map();              // asignaturas quitadas por un borrado: id → versión
+    COLS.forEach(function (c) {
+      const ids = new Set(Array.from(state[c].keys()).concat(Array.from(R[c].keys())));
+      ids.forEach(function (id) {
+        const a = state[c].get(id), b = R[c].get(id);
+        const pick = !a ? b : !b ? a : (b.updatedAt > a.updatedAt ? b : a);
+        const t = del.get(c + ':' + id);
+        if (t && t.at >= pick.updatedAt) { if (c === 'subjects') dropped.set(id, pick); return; }
+        if (pick !== a) fromOther.add(c + ':' + id);
+        st[c].set(id, Object.assign({}, pick));   // copia: repair() no toca lo que hay en memoria
+      });
+    });
+    dropped.forEach(function (sub, sid) {
+      const t = del.get('subjects:' + sid);
+      const newer = CHILD_COLS.some(function (c) {
+        return Array.from(st[c].values()).some(function (r) { return r.subjectId === sid && r.updatedAt > t.at; });
+      });
+      if (!newer) return;
+      st.subjects.set(sid, Object.assign({}, sub));
+      del.delete('subjects:' + sid);
+      if (!state.subjects.has(sid)) fromOther.add('subjects:' + sid);
+    });
+    // Ajustes: los de aquí, con lo compartido de la copia si se cambió más tarde.
+    st.settings = Object.assign({}, state.settings);
+    const other = R.settings;
+    const takeSettings = other.updatedAt > state.settings.updatedAt;
+    if (takeSettings) SHARED_SETTINGS.forEach(function (k) { st.settings[k] = other[k]; });
+    if (takeSettings) st.settings.updatedAt = other.updatedAt;
+    st.timer = state.timer ? Object.assign({}, state.timer) : null;
+    repair(st);
+
+    const stats = { added: 0, updated: 0, removed: 0, byCol: {} };
+    COLS.forEach(function (c) {
+      const s = { added: 0, updated: 0, removed: 0 };
+      st[c].forEach(function (r, id) {
+        if (!state[c].has(id)) s.added++;
+        else if (fromOther.has(c + ':' + id) && JSON.stringify(r) !== JSON.stringify(state[c].get(id))) s.updated++;
+      });
+      state[c].forEach(function (r, id) { if (!st[c].has(id)) s.removed++; });
+      stats.byCol[c] = s;
+      stats.added += s.added; stats.updated += s.updated; stats.removed += s.removed;
+    });
+    stats.settings = takeSettings && SHARED_SETTINGS.some(function (k) { return JSON.stringify(other[k]) !== JSON.stringify(state.settings[k]); });
+    return { state: st, deleted: del, stats: stats };
+  }
+
+  /** Aplica la combinación (recalculada ahora, por si algo cambió mientras se confirmaba). */
+  async function mergeData(parsed) {
+    const plan = planMerge(parsed);
+    plan.state.settings.lastSyncAt = Date.now();
+    const ok = await replaceAll(plan.state, plan.deleted, plan.state.timer);
+    return ok ? plan.stats : null;
   }
 
   /**
@@ -952,17 +1439,55 @@ UOS.store = (function () {
     return done;
   }
 
-  /** Borra todo: datos, archivos y ajustes. */
+  /** Borra todo: datos, archivos, el texto sacado de ellos y los ajustes. */
   async function wipeAll() {
-    const ok = await write(COLS.concat(['files', 'meta']), function (s) {
-      COLS.concat(['files', 'meta']).forEach(function (c) { s[c].clear(); });
+    const all = COLS.concat(['files', 'meta', 'texts']);
+    const ok = await write(all, function (s) {
+      all.forEach(function (c) { s[c].clear(); });
     });
     if (!ok) return false;
     const fresh = emptyState();
     Object.keys(fresh).forEach(function (k) { state[k] = fresh[k]; });
     memFiles.clear();
+    texts.clear();
     changed('all');
     return true;
+  }
+
+  /* ── Texto de los documentos (para buscar dentro) ────────── */
+  /* Lo saca UOS.extract. Es una caché: no va en las copias y se rehace desde el
+     archivo. Clave = fileId. Se carga aparte, sin retrasar el arranque. */
+
+  let textsReady = null;
+  function loadTexts() {
+    if (!saving) return Promise.resolve();
+    if (!textsReady) {
+      textsReady = D.getAll('texts').then(function (list) {
+        (list || []).forEach(function (t) { if (t && t.id && !texts.has(t.id)) texts.set(t.id, t); });
+      }, function (err) { console.warn('No se ha podido leer el texto de los documentos', err); textsReady = null; });
+    }
+    return textsReady;
+  }
+  function textOf(fileId) { return fileId ? texts.get(fileId) || null : null; }
+
+  function saveText(rec) {
+    texts.set(rec.id, rec);
+    emit('texts', { id: rec.id });
+    if (!saving) return Promise.resolve(true);
+    return D.run('texts', function (s) { s.texts.put(rec); }).then(function () { return true; }, function (err) {
+      console.warn('No se ha podido guardar el texto de un documento', err);
+      return false;
+    });
+  }
+
+  /** Quita el texto de archivos que ya no son de ningún documento (tras borrar, importar o combinar). */
+  function pruneTexts() {
+    const used = new Set(values('documents').map(function (d) { return d.fileId; }));
+    const gone = Array.from(texts.keys()).filter(function (k) { return !used.has(k); });
+    if (!gone.length) return Promise.resolve();
+    gone.forEach(function (k) { texts.delete(k); });
+    if (!saving) return Promise.resolve();
+    return D.run('texts', function (s) { gone.forEach(function (k) { s.texts.delete(k); }); }).catch(function (err) { console.warn(err); });
   }
 
   /** Archivos guardados que ya no pertenecen a ningún documento (p. ej. tras importar una copia antigua). */
@@ -1008,19 +1533,24 @@ UOS.store = (function () {
     assessments, assessment: getter('assessments'),
     sessions, session: getter('sessions'),
     events, event: getter('events'),
+    records, record: getter('records'), recordOf,
     timer: function () { return state.timer; }, timerElapsed,
     hasFile, counts, footprint,
     // escritura
     saveSubject, deleteSubject,
-    addUnits, saveUnit, setUnitStatus, moveUnit, deleteUnit, restoreUnit,
+    addUnits, saveUnit, setUnitStatus, reviewUnit, setUnitConfidence, saveMistake, deleteMistake, moveUnit, deleteUnit, restoreUnit,
     addDocuments, updateDocument, replaceFile, getFile, deleteDocument,
     saveNote, deleteNote,
     saveAssessment, setAssessmentStatus, deleteAssessment,
     saveSession, deleteSession,
     saveEvent, addEventSeries, deleteEvent, deleteMany,
-    startTimer, pauseTimer, resumeTimer, setTimerTarget, clearTimer,
+    saveRecord, addRecords,
+    startTimer, pauseTimer, resumeTimer, endTimerBlock, setTimerTarget, clearTimer,
+    setAttendance, saveAbsence, deleteAbsence, carrySubject,
     restore, restoreMany, updateSettings,
     // copias y mantenimiento
-    exportData, parseBackup, importData, putFiles, wipeAll, orphanFiles, purgeFiles
+    exportData, parseBackup, importData, planMerge, mergeData, putFiles, wipeAll, orphanFiles, purgeFiles,
+    // texto de los documentos (caché para buscar)
+    loadTexts, textOf, saveText, pruneTexts
   };
 })();

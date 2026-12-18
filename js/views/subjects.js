@@ -34,6 +34,8 @@
       { name: 'code', label: 'Código', placeholder: 'Ej. 801234', width: 'third', maxlength: 40 },
       { name: 'semester', label: 'Periodo', type: 'select', options: U.SEMESTERS, width: 'third' },
       { name: 'credits', label: 'Créditos ECTS', type: 'number', min: 0, max: 60, step: 0.5, width: 'third', inputmode: 'decimal' },
+      { name: 'goalHours', label: 'Objetivo de estudio a la semana (horas)', type: 'number', min: 0.5, max: 100, step: 0.5, inputmode: 'decimal',
+        hint: 'Opcional. Se compara con lo que registras con el cronómetro o a mano.' },
       { name: 'color', label: 'Color', type: 'color' },
       { type: 'heading', label: 'Profesorado' },
       { name: 'teacher', label: 'Profesor/a', width: 'half', maxlength: 120, placeholder: 'Nombre y apellidos' },
@@ -41,11 +43,15 @@
       { name: 'officeHours', label: 'Tutorías', placeholder: 'Ej. Martes 10:00–12:00, despacho 2.14', maxlength: 300 },
       { name: 'description', label: 'Descripción', type: 'textarea', rows: 3, maxlength: 4000,
         placeholder: 'De qué va, cómo se evalúa, enlaces al campus virtual…' }
-    ], s || { color: suggestColor() }, { onSubmit: function () { if (save()) m.close(true); } });
+    ], s ? Object.assign({}, s, { goalHours: s.weeklyGoal != null ? s.weeklyGoal / 60 : null }) : { color: suggestColor() },
+    { onSubmit: function () { if (save()) m.close(true); } });
 
     function save() {
       if (!f.validate()) return false;
-      const rec = S.saveSubject(Object.assign({ id: s ? s.id : null }, f.get()));
+      const v = f.get();
+      v.weeklyGoal = v.goalHours != null ? Math.round(v.goalHours * 60) : null;
+      delete v.goalHours;
+      const rec = S.saveSubject(Object.assign({ id: s ? s.id : null }, v));
       if (s) {
         ui.toast('Cambios guardados', { type: 'success' });
       } else {
@@ -133,7 +139,7 @@
     return el('a', { class: 'scard', href: href(s.id), style: { '--c': hex } }, [
       el('div', { class: 'scard__head' }, [
         el('span', { class: 'scard__mark', text: (s.name.trim()[0] || '?').toUpperCase() }),
-        s.archived ? ui.badge('Archivada', 'neutral') : null
+        s.archived ? ui.badge('Archivada', 'neutral') : UOS.feature.course.badge(s)
       ]),
       el('h3', { class: 'scard__name', text: s.name }),
       el('p', { class: 'scard__meta', text: metaLine(s) || ' ' }),
@@ -172,7 +178,11 @@
         subtitle: active.length
           ? U.plural(active.length, 'asignatura activa', 'asignaturas activas') + (credits ? ' · ' + U.fmtNum(credits) + ' ECTS' : '')
           : 'Todavía no hay asignaturas',
-        actions: [ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
+        actions: [
+          active.length ? ui.button('Cerrar el curso', { icon: 'flag', title: 'Pasar las aprobadas al expediente y arrastrar las suspendidas', onClick: function () { UOS.feature.course.open(); } }) : null,
+          ui.link('#/expediente', [I.get('cap', 16), el('span', { text: 'Expediente' })], 'btn btn--secondary'),
+          ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })
+        ]
       });
 
       const filter = archived.length ? el('div', { class: 'seg seg--tabs', role: 'tablist' }, [
@@ -289,7 +299,7 @@
 
     return el('div', { class: 'overview' }, [
       el('div', { class: 'overview__main' }, [progress, UOS.feature.study.subjectCard(s), upcomingCard, description]),
-      el('div', { class: 'overview__side' }, [teacher, materials, gradesCard])
+      el('div', { class: 'overview__side' }, [teacher, UOS.feature.attendance.card(s), UOS.feature.course.attemptsCard(s), materials, gradesCard])
     ]);
   }
 
@@ -310,7 +320,7 @@
       const head = ui.pageHead({
         back: { href: '#/asignaturas', label: 'Asignaturas' },
         color: hex,
-        eyebrow: el('span', { class: 'page-head__eyebrow' }, [ui.dot(hex), el('span', { text: meta || 'Asignatura' }), s.archived ? ui.badge('Archivada') : null]),
+        eyebrow: el('span', { class: 'page-head__eyebrow' }, [ui.dot(hex), el('span', { text: meta || 'Asignatura' }), s.archived ? ui.badge('Archivada') : UOS.feature.course.badge(s)]),
         title: s.name,
         subtitle: s.teacher ? [I.get('user', 14), el('span', { text: s.teacher })] : null,
         actions: [
@@ -319,6 +329,9 @@
           ui.iconButton('more', 'Más acciones', function (ev) {
             ui.menu(ev.currentTarget, [
               { label: 'Registrar sesión de estudio', icon: 'clock', onClick: function () { UOS.feature.study.openForm(null, { subjectId: s.id }); } },
+              S.recordOf(s.id)
+                ? { label: 'Ver en el expediente', icon: 'cap', onClick: function () { UOS.router.go('expediente'); } }
+                : { label: 'Pasar al expediente', icon: 'cap', onClick: function () { UOS.feature.transcript.fromSubject(s.id); } },
               'sep',
               { label: s.archived ? 'Recuperar de archivadas' : 'Archivar', icon: 'archiveBox', onClick: function () { toggleArchive(s.id); } },
               'sep',

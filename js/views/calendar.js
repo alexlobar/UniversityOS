@@ -128,6 +128,10 @@
     }
 
     const inSeries = e && e.seriesId ? S.events().filter(function (x) { return x.seriesId === e.seriesId; }).length : 0;
+    // Una clase de una asignatura: apuntar (o quitar) la falta de ese día.
+    const Att = UOS.feature.attendance;
+    const classOf = e && e.kind === 'class' && e.subjectId && S.subject(e.subjectId) ? e : null;
+    const absent = classOf ? Att.absentOn(e.subjectId, e.date) : null;
     const m = ui.modal({
       title: e ? 'Editar evento' : 'Nuevo evento',
       subtitle: inSeries > 1 ? 'Se repite cada semana (' + inSeries + ' días): los cambios solo afectan a este.' : null,
@@ -135,6 +139,8 @@
       beforeClose: UOS.feature.subjects.discardGuard(form),
       actions: [
         e ? { label: 'Eliminar', kind: 'danger-ghost', icon: 'trash', onClick: function () { removeEvent(e.id, function () { m.close(true); }); return false; } } : null,
+        classOf ? { label: absent ? 'Quitar la falta' : 'No fui', kind: 'ghost', icon: absent ? 'check' : 'x',
+          onClick: function () { Att.toggleClass(classOf); m.close(true); return false; } } : null,
         { spacer: true },
         { label: 'Cancelar', kind: 'ghost' },
         { label: e ? 'Guardar' : 'Añadir', kind: 'primary', primary: true, onClick: save }
@@ -186,6 +192,7 @@
         ]),
         el('span', { class: 'erow__meta' }, [
           s ? ui.subjectChip(s) : null,
+          e.kind === 'class' && s && UOS.feature.attendance.absentOn(s.id, e.date) ? ui.badge('Falté', 'warning') : null,
           e.place ? el('span', { text: e.place }) : null,
           e.seriesId ? el('span', { class: 'erow__series', title: 'Se repite cada semana' }, I.get('refresh', 12)) : null
         ])
@@ -280,6 +287,7 @@
     return ui.pageHead({
       title: 'Calendario',
       actions: [
+        ui.button('Pegar horario', { icon: 'list', title: 'Convertir tu horario de clases en clases semanales', onClick: function () { UOS.feature.timetable.open(); } }),
         ui.button('Exportar', { icon: 'download', title: 'Exportar a otro calendario (.ics)', onClick: openExport }),
         ui.button('Nuevo evento', { icon: 'plus', kind: 'primary', onClick: function () { openEventForm(null, { date: mode === 'month' && state.selected ? state.selected : U.todayKey() }); } })
       ]

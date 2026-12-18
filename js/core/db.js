@@ -7,7 +7,7 @@ UOS.db = (function () {
   /* El nombre es propio de esta app: IndexedDB, como localStorage, es del
      dominio entero (alexlobar.github.io) y lo comparten todas las apps. */
   const NAME = 'universityOS';
-  const VERSION = 2;
+  const VERSION = 4;
 
   /* Una función por versión del esquema. Se ejecutan en orden desde la que
      tenga el navegador hasta VERSION. Nunca se edita una ya publicada:
@@ -26,6 +26,15 @@ UOS.db = (function () {
     2: function (db) {
       db.createObjectStore('sessions', { keyPath: 'id' }).createIndex('subjectId', 'subjectId');
       db.createObjectStore('events', { keyPath: 'id' });   // subjectId puede ser null: sin índice
+    },
+    // v1.3.0: expediente (asignaturas aprobadas). subjectId solo si vino de una asignatura de la app.
+    3: function (db) {
+      db.createObjectStore('records', { keyPath: 'id' });
+    },
+    // v1.6.0: texto sacado de los documentos (Word, PowerPoint…) para buscar dentro.
+    // Clave = fileId. Es una caché: se rehace desde el archivo y no va en las copias.
+    4: function (db) {
+      db.createObjectStore('texts', { keyPath: 'id' });
     }
   };
 

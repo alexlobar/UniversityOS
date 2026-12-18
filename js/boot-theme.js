@@ -14,15 +14,26 @@
     dark = pref === 'dark' || (pref === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   } catch (e) { /* almacenamiento bloqueado: tema claro */ }
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  // Color principal, letra y densidad (Ajustes → Apariencia), también antes de pintar.
+  try {
+    var look = JSON.parse(localStorage.getItem('universityOS.look') || '{}') || {};
+    var safe = function (v, re, def) { return typeof v === 'string' && re.test(v) ? v : def; };
+    document.documentElement.setAttribute('data-accent', safe(look.accent, /^[a-z]{3,12}$/, 'indigo'));
+    document.documentElement.setAttribute('data-text', safe(look.text, /^[a-z]{3,12}$/, 'normal'));
+    document.documentElement.setAttribute('data-density', safe(look.density, /^[a-z]{3,12}$/, 'comfy'));
+  } catch (e) { /* sin aspecto guardado */ }
 
   // [archivo, lo que deja en UOS]. Mantener al día al añadir un script en index.html.
   var PARTS = [
     ['js/core/utils.js', 'utils'], ['js/core/icons.js', 'icons'], ['js/core/db.js', 'db'],
-    ['js/core/store.js', 'store'], ['js/core/calc.js', 'calc'], ['js/core/zip.js', 'zip'],
+    ['js/core/store.js', 'store'], ['js/core/calc.js', 'calc'], ['js/core/zip.js', 'zip'], ['js/core/extract.js', 'extract'],
     ['js/core/ics.js', 'ics'], ['js/core/ui.js', 'ui'], ['js/core/router.js', 'router'],
     ['js/views/subjects.js', 'feature.subjects'], ['js/views/topics.js', 'feature.topics'],
     ['js/views/documents.js', 'feature.documents'], ['js/views/notes.js', 'feature.notes'],
     ['js/views/assessments.js', 'feature.assessments'], ['js/views/grades.js', 'feature.grades'],
+    ['js/views/transcript.js', 'feature.transcript'],
+    ['js/views/plan.js', 'feature.plan'], ['js/views/performance.js', 'feature.performance'], ['js/views/attendance.js', 'feature.attendance'], ['js/views/course.js', 'feature.course'], ['js/views/timetable.js', 'feature.timetable'],
+    ['js/views/changelog.js', 'feature.changelog'],
     ['js/views/study.js', 'feature.study'],
     ['js/views/calendar.js', 'feature.calendar'], ['js/views/search.js', 'feature.search'],
     ['js/views/dashboard.js', 'views.dashboard'], ['js/views/settings.js', 'feature.settings'],
