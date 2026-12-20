@@ -1,7 +1,7 @@
 # University OS — Análisis, arquitectura y plan por fases
 
 Documento de diseño del proyecto. Se actualiza al cerrar cada fase.
-Versión de la app documentada: **1.8.0 (cerrar el curso, horario, modo concentración y apariencia)** · 17-12-2026. El historial de versiones está en el README y dentro de la app (`#/novedades`).
+Versión de la app documentada: **1.14.0 (tabla del expediente, varios planes de matrícula y media final)** · 17-12-2026. El historial de versiones está en el README y dentro de la app (`#/novedades`).
 
 ---
 

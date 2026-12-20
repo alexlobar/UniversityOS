@@ -9,6 +9,76 @@
 
   const CHANGES = [
     {
+      version: '1.14.0', date: '2026-12-19', title: 'Tabla del expediente, varios planes y media final',
+      items: [
+        '**Vista de tabla** en el expediente (Por años · Tabla · Mapa): todas las asignaturas en una tabla compacta con ECTS, curso, cuatrimestre, año, convocatoria y nota; pulsa una columna para ordenar.',
+        '**Hasta tres planes de matrícula** (por ejemplo, uno ligero y otro completo), con nombre propio, copiar de uno a otro y una pestaña **Comparar** lado a lado. El plan que usas es el que sale en el mapa.',
+        '**¿Con qué media acabarías?** En el expediente, mueve la barra con la media que crees que sacarás en lo que te queda y ves la media final de la carrera.'
+      ]
+    },
+    {
+      version: '1.13.0', date: '2026-12-19', title: 'La carrera entera: plan, requisitos y mapa',
+      items: [
+        '**Expediente con nuevo formato**: cada asignatura muestra en pastillas los créditos, el curso (con su color) y el cuatrimestre, y la nota va en un recuadro con el color de su calificación (aprobado, notable, sobresaliente, matrícula).',
+        '**Cada curso de la carrera**: lo que llevas de 1.º, 2.º… frente a sus créditos (60 si no dices otra cosa, en *Tus estudios*) y lo que te falta.',
+        '**Pendientes de cursos anteriores**: con el filtro de un curso, también salen las asignaturas activas de cursos anteriores, marcadas como pendientes.',
+        '**Plan de matrícula** (Expediente → Planifica): apunta lo que piensas matricular, con los créditos de cada cuatrimestre y cuál va más cargado; añade de golpe las que arrastras y crea las asignaturas cuando lo tengas claro.',
+        '**Carga de cada cuatrimestre** (al final de Asignaturas): asignaturas, créditos, horas de clase, horas estudiadas y exámenes.',
+        '**Pegar fechas de examen** (Evaluaciones): pegas el calendario de la facultad, revisas y se crean los exámenes en su asignatura.',
+        '**Notas de corte y requisitos**: la media o los créditos que piden para una beca, un máster o un Erasmus, y si llegas.',
+        '**Mapa de la carrera** (Expediente → Mapa): todos los cursos con sus asignaturas aprobadas, en curso, arrastradas o planificadas.',
+        '**Resumen del cuatrimestre** (Expediente → Planifica): aprobadas, créditos, media, horas y exámenes, comparado con el anterior.'
+      ]
+    },
+    {
+      version: '1.12.0', date: '2026-12-19', title: 'Cursos: en bloque, con su media y su color',
+      items: [
+        '**Curso y periodo de varias a la vez** (Asignaturas → *Curso y periodo*): marcas las asignaturas y les pones el curso, el periodo o los dos. Se puede deshacer.',
+        '**Media por curso de la carrera** en el expediente (1.º, 2.º…), con sus créditos.',
+        '**Color por curso**: en Asignaturas, cada grupo de curso lleva un tono suave propio.',
+        '**Filtro por pantalla** (Ajustes → Apariencia): el filtro de periodo y curso puede ser el mismo en todas las pantallas o uno distinto en cada una.'
+      ]
+    },
+    {
+      version: '1.11.0', date: '2026-12-19', title: 'Nota objetivo y filtro por cuatrimestre y curso',
+      items: [
+        '**Nota objetivo** por asignatura (al crearla o en la pestaña Notas): la calculadora y la extraordinaria te dicen qué necesitas para llegar a ella, y el inicio te lo recuerda.',
+        '**Curso de la carrera** (1.º, 2.º…) en cada asignatura y en el expediente. Al crear una, se propone el del filtro puesto o el de la última que creaste; en Asignaturas se agrupan por curso.',
+        '**Filtro por periodo y curso**, arriba en el inicio, Asignaturas, Evaluaciones, Calendario y Expediente: eliges por ejemplo *1.er cuatrimestre* y *2.º curso* y todo se ciñe a eso (las anuales salen en los dos cuatrimestres). Se guarda en este dispositivo.'
+      ]
+    },
+    {
+      version: '1.10.0', date: '2026-12-18', title: 'Extraordinaria, horario semanal, lectura y más',
+      items: [
+        '**Para la extraordinaria** (pestaña Notas de una asignatura suspendida): marcas los bloques que te guardan y te dice qué nota necesitas en lo que repites para el 5, el 7 y el 9.',
+        '**Evolución de tu media** en el expediente: la media de cada curso y la acumulada, con tabla.',
+        '**Créditos por carácter**: pones los que pide tu plan (básica, obligatoria, optativa, prácticas, TFG) en *Tus estudios* y ves cuántos te faltan de cada uno.',
+        '**Semana en horario** (Calendario → Semana → Horario): una rejilla por horas con cada clase y examen en su sitio y en el color de su asignatura.',
+        '**Modo lectura** para los apuntes: pantalla limpia, letra con serifa que puedes agrandar. Las líneas con «# » salen como títulos y con «- » como lista.',
+        '**Tema papel**: fondo crema y letra con serifa, para estudiar mucho rato.',
+        '**Etiquetas en los temas** (*Entra seguro*, *Difícil*, *Repasar*), desde la ficha del tema, con filtro en el temario.',
+        '**Aviso de copia** en el inicio cuando toca guardar una copia, con el botón para hacerla.',
+        '**Historial de notas**: si cambias la nota de una evaluación o de un bloque, se guardan las anteriores y las ves al editarla.'
+      ]
+    },
+    {
+      version: '1.9.0', date: '2026-12-18', title: 'Nuevo formato en todas las pantallas',
+      items: [
+        '**Asignaturas**: cada tarjeta enseña su nota en grande con su estado (aprobada, suspendida, va aprobando o por debajo de 5), y si es provisional, cuánto está calificado.',
+        '**Evaluaciones**: raya del color de la asignatura y **cuenta atrás** destacada la última semana (ámbar a 7 días o menos, rojo a 3 o menos).',
+        '**Calendario**: cada clase lleva el color de su asignatura y su tipo en etiqueta; los días no lectivos se ven rayados.',
+        '**Inicio**: cifras de arriba más grandes y cabeceras de las tarjetas marcadas.',
+        '**Expediente**: filtro *Todas / Ordinaria / Extraordinaria* y la media de cada convocatoria en su tarjeta.'
+      ]
+    },
+    {
+      version: '1.8.1', date: '2026-12-18', title: 'Expediente: ordinaria y extraordinaria a la vista',
+      items: [
+        'Cada asignatura del expediente lleva etiquetas de color con su **convocatoria** (verde ordinaria, ámbar extraordinaria), su carácter y la matrícula de honor; las de extraordinaria tienen además una raya ámbar a la izquierda.',
+        'Nueva tarjeta **Por convocatoria**: cuántas aprobaste en cada una, con sus créditos y el porcentaje (solo cuentan las que tienen la convocatoria indicada).'
+      ]
+    },
+    {
       version: '1.8.0', date: '2026-12-17', title: 'Cerrar el curso, horario y la app a tu gusto',
       items: [
         '**Cerrar el curso** (en Asignaturas o en el Expediente): decides de una vez qué pasa con cada asignatura. Las aprobadas pasan al expediente con su nota; las **suspendidas se arrastran** al curso que viene con su intento guardado (nota, bloques y faltas), y puedes empezarlas de cero conservando la nota de los bloques que te guarden. Se puede deshacer.',

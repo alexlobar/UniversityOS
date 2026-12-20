@@ -139,3 +139,20 @@
   [data-text="large"] { --fs: 16.5px; --fs-sm: 14px; --fs-xs: 13px; }
   [data-text="xlarge"] { --fs: 18px; --fs-sm: 15.5px; --fs-xs: 14px; }
 }
+
+/* ── Papel: claro, fondo crema y letra con serifa (Ajustes → Apariencia) ── */
+[data-paper] {
+  --font: Charter, "Iowan Old Style", "Palatino Linotype", Georgia, Cambria, serif;
+  --bg: #f6f0e4;
+  --bg-side: #efe7d6;
+  --surface: #fbf7ee;
+  --surface-2: #f3ecdd;
+  --hover: #ede4d1;
+  --active: #e6dcc6;
+  --border: #e3d8c1;
+  --border-strong: #d4c6aa;
+  --text: #2b2418;
+  --text-2: #5f5443;
+  --text-3: #857862;
+  --track: #e8dfcc;
+}

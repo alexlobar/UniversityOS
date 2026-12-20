@@ -11,8 +11,52 @@ UOS.calc = (function () {
 
   function isExam(a) { return (U.byId(U.ASSESSMENT_TYPES, a.type) || {}).group === 'exam'; }
 
+  /* Filtro de la vista (Ajustes de este dispositivo): periodo y curso de la carrera.
+     «1.er cuatrimestre» incluye también las anuales. Sin filtro, todo cuenta. */
+  /** La pantalla de ahora (para el filtro de cada pantalla). */
+  function screenKey() {
+    const cur = UOS.router && UOS.router.current && UOS.router.current();
+    const v = cur && UOS.views && UOS.views[cur.view];
+    const k = v && v.nav;
+    return U.SCOPE_SCREENS.indexOf(k) > -1 ? k : null;
+  }
+  const NO_SCOPE = { semester: '', level: '' };
+  function scope() {
+    const st = S.settings();
+    if (st.scopeMode !== 'screen') return st.scope || NO_SCOPE;
+    const k = screenKey();
+    return (k && st.scopes[k]) || NO_SCOPE;
+  }
+  /** Cambia el filtro: el común o el de la pantalla de ahora. */
+  function setScope(patch) {
+    const st = S.settings();
+    if (st.scopeMode !== 'screen') { S.updateSettings({ scope: Object.assign({}, st.scope, patch) }); return; }
+    const k = screenKey();
+    if (!k) return;
+    const all = Object.assign({}, st.scopes);
+    all[k] = Object.assign({}, all[k] || NO_SCOPE, patch);
+    S.updateSettings({ scopes: all });
+  }
+  /** Una asignatura activa (no del expediente) de un curso anterior al del filtro. */
+  function isBehind(x, level) {
+    return x.archived === false && !!x.level && !!level && Number(x.level) < Number(level);
+  }
+  function scopeOn() { const f = scope(); return !!(f.semester || f.level); }
+  function inScope(x) {
+    const f = scope();
+    // Asignatura activa de un curso anterior (la llevas pendiente): sale también en los cursos siguientes.
+    if (f.level && x.level !== f.level && !(isBehind(x, f.level))) return false;
+    if (f.semester) {
+      if (f.semester === 'anual') return x.semester === 'anual';
+      if (x.semester !== f.semester && x.semester !== 'anual') return false;
+    }
+    return true;
+  }
+  /** Las asignaturas activas que se ven con el filtro puesto. */
+  function scopedSubjects() { return S.subjects({ archived: false }).filter(inScope); }
+
   function activeSubjectIds() {
-    return new Set(S.subjects({ archived: false }).map(function (s) { return s.id; }));
+    return new Set(scopedSubjects().map(function (s) { return s.id; }));
   }
 
   /** Recuento de temas por estado. pct es null si no hay temas (no 0 %: no hay dato). */
@@ -85,7 +129,7 @@ UOS.calc = (function () {
       });
     });
     if (out.length < max) {
-      S.subjects({ archived: false }).forEach(function (s) {
+      scopedSubjects().forEach(function (s) {
         S.units(s.id).forEach(function (u) {
           if (DONE[u.status] || seen.has(u.id)) return;
           seen.add(u.id);
@@ -169,7 +213,8 @@ UOS.calc = (function () {
       pending: comps.filter(function (c) { return c.pendingW > EPS; }),
       loose: list.filter(function (a) { return !a.componentId; }),
       fails: comps.filter(function (c) { return c.pendingW <= EPS && c.minGrade != null && c.grade != null && c.grade < c.minGrade - EPS; }),
-      notes: s.evaluationNotes
+      notes: s.evaluationNotes,
+      target: s.targetGrade                 // la nota que quieres (null = sin objetivo)
     };
     if (res.valid && !res.pending.length) {
       res.final = sum / 100;
@@ -207,7 +252,10 @@ UOS.calc = (function () {
     if (blanks.length > 1) return { mode: 'blanks', blanks: blanks, fails: fails };
     const x = blanks[0];
     const minNeed = x.minGrade != null && x.weight > 0 ? Math.max(0, (x.minGrade * x.weight - x.sum) / x.pendingW) : 0;
-    const needs = [5, 7, 9].map(function (t) {
+    const targets = [5, 7, 9];
+    if (ev.target != null && targets.indexOf(ev.target) < 0) targets.push(ev.target);
+    targets.sort(function (a, b) { return a - b; });
+    const needs = targets.map(function (t) {
       const raw = (t * 100 - sum) / x.pendingW;
       const need = Math.max(raw, minNeed, 0);
       return { target: t, need: Math.ceil(need * 100 - EPS) / 100, atMin: minNeed > 0 && minNeed >= raw, possible: need <= 10 + EPS };
@@ -224,7 +272,14 @@ UOS.calc = (function () {
       const r = simulate(ev, {});
       if (r && r.mode === 'need' && !r.fails.length) need = { comp: r.comp, value: r.needs[0].need, possible: r.needs[0].possible, atMin: r.needs[0].atMin };
     }
-    return { mode: 'scheme', ev: ev, need: need };
+    // Con objetivo propio: lo que necesitas para llegar a él (si solo queda un bloque).
+    let toTarget = null;
+    if (ev.target != null && ev.gradedW > EPS && ev.valid && ev.pending.length === 1) {
+      const r2t = simulate(ev, {});
+      const n = r2t && r2t.mode === 'need' ? r2t.needs.find(function (x) { return x.target === ev.target; }) : null;
+      if (n && !r2t.fails.length) toTarget = { comp: r2t.comp, value: n.need, possible: n.possible };
+    }
+    return { mode: 'scheme', ev: ev, need: need, toTarget: toTarget };
   }
 
   /* ── Expediente ────────────────────────────────────────────
@@ -302,7 +357,7 @@ UOS.calc = (function () {
   /** Asignaturas activas cerca del límite de faltas o pasadas, de peor a mejor. */
   function attendanceAlerts() {
     const rank = { over: 0, none: 1, low: 2 };
-    return S.subjects({ archived: false }).map(function (s) { return { subject: s, a: attendance(s.id) }; })
+    return scopedSubjects().map(function (s) { return { subject: s, a: attendance(s.id) }; })
       .filter(function (x) { return x.a && rank[x.a.level] != null; })
       .sort(function (x, y) { return rank[x.a.level] - rank[y.a.level] || x.a.left - y.a.left; });
   }
@@ -321,8 +376,12 @@ UOS.calc = (function () {
     const types = {};
     list.forEach(function (r) { if (r.type) types[r.type] = (types[r.type] || 0) + (r.credits || 0); });
     res.years = years;
-    res.byType = U.RECORD_TYPES.filter(function (t) { return t.id && types[t.id] != null; })
-      .map(function (t) { return { id: t.id, name: t.name, credits: types[t.id] }; });
+    const req = st.creditsByType || {};
+    res.byType = U.RECORD_TYPES.filter(function (t) { return t.id && (types[t.id] != null || req[t.id] != null); })
+      .map(function (t) {
+        const need = req[t.id] != null ? req[t.id] : null;
+        return { id: t.id, name: t.name, credits: types[t.id] || 0, required: need, left: need != null ? Math.max(0, need - (types[t.id] || 0)) : null };
+      });
     res.total = st.degreeCredits;
     res.remaining = st.degreeCredits ? Math.max(0, st.degreeCredits - res.credits) : null;
     // Créditos de las asignaturas activas que aún no están en el expediente (no es una previsión: solo lo que estás cursando).
@@ -407,7 +466,7 @@ UOS.calc = (function () {
   function reviews(until) {
     const limit = until || U.todayKey();
     const out = [];
-    S.subjects({ archived: false }).forEach(function (s) {
+    scopedSubjects().forEach(function (s) {
       S.units(s.id).forEach(function (u) {
         const r = reviewInfo(u);
         if (r && r.due <= limit) out.push(r);
@@ -421,7 +480,7 @@ UOS.calc = (function () {
   /** Asignaturas activas con objetivo: minutos registrados esta semana (lunes a domingo) frente al objetivo. */
   function weekGoals() {
     const start = U.weekStart(U.todayKey());
-    return S.subjects({ archived: false }).filter(function (s) { return s.weeklyGoal; }).map(function (s) {
+    return scopedSubjects().filter(function (s) { return s.weeklyGoal; }).map(function (s) {
       const t = studyTotals({ subjectId: s.id, from: start, to: U.addDays(start, 6) });
       return { subject: s, minutes: t.minutes, goal: s.weeklyGoal, pct: Math.min(1, t.minutes / s.weeklyGoal) };
     });
@@ -522,7 +581,7 @@ UOS.calc = (function () {
     const today = U.todayKey();
     const exams = nextExamByUnit();
     const out = [];
-    S.subjects({ archived: false }).forEach(function (s) {
+    scopedSubjects().forEach(function (s) {
       if (o.subjectId && s.id !== o.subjectId) return;
       S.units(s.id).forEach(function (u) {
         const a = exams[u.id] || null;
@@ -551,7 +610,7 @@ UOS.calc = (function () {
 
   /** Por asignatura activa: temas autoevaluados, con confianza baja y errores sin resolver. */
   function selfAssessment() {
-    return S.subjects({ archived: false }).map(function (s) {
+    return scopedSubjects().map(function (s) {
       const list = S.units(s.id);
       const c = { subject: s, units: list.length, rated: 0, low: 0, levels: [0, 0, 0, 0, 0], open: 0, resolved: 0 };
       list.forEach(function (u) {
@@ -584,6 +643,7 @@ UOS.calc = (function () {
     weaknesses, selfAssessment, gradeSeries, yearSeries, LOW_CONF,
     reviewInfo, reviews, REVIEW_DAYS, weekGoals, plan,
     isExam, unitCounts, subjectProgress, assessmentUnits, coverage, upcoming, overdue, nextAssessment, studyQueue, grades,
+    inScope, scopeOn, scopedSubjects, scope, setScope, isBehind,
     evaluation, simulate, compGradeWith, gradeSummary, gradeLabel, transcript, targetAverage,
     attendance, attendanceAlerts,
     studyTotals, studyWeek

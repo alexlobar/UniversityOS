@@ -25,13 +25,15 @@ UOS.ui = (function () {
 
   function resolvedTheme(pref) {
     if (pref === 'light' || pref === 'dark') return pref;
+    if (pref === 'paper') return 'light';
     return darkQuery && darkQuery.matches ? 'dark' : 'light';
   }
   function applyTheme(pref) {
     const t = resolvedTheme(pref);
     document.documentElement.setAttribute('data-theme', t);
+    if (pref === 'paper') document.documentElement.setAttribute('data-paper', ''); else document.documentElement.removeAttribute('data-paper');
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'dark' ? '#0d0e11' : '#fbfbfa');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#0d0e11' : pref === 'paper' ? '#f6f0e4' : '#fbfbfa');
     try { localStorage.setItem(U.THEME_KEY, pref || 'auto'); } catch (e) { /* bloqueado: no pasa nada */ }
   }
   /** Color principal, tamaño de letra y densidad (atributos en <html>; tokens.css hace el resto). */
@@ -338,7 +340,12 @@ UOS.ui = (function () {
     const refs = {};
 
     fields.forEach(function (f) {
-      if (f.type === 'heading') { node.appendChild(el('div', { class: 'form__heading', text: f.label })); return; }
+      if (!f) return;
+      if (f.type === 'heading') {
+        node.appendChild(el('div', { class: 'form__heading', text: f.label }));
+        if (f.hint) node.appendChild(el('p', { class: 'field__hint form__heading-hint', text: f.hint }));
+        return;
+      }
       const id = 'f-' + f.name + '-' + U.uid().slice(0, 6);
       const wrap = el('div', { class: 'field field--' + (f.width || 'full') });
       const label = f.label ? el('label', { class: 'field__label', for: id }, [f.label, f.required ? el('span', { class: 'field__req', 'aria-hidden': 'true', text: ' *' }) : null]) : null;

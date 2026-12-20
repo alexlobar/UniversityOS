@@ -80,6 +80,12 @@
 
     const more = ui.iconButton('more', 'Más acciones', function (ev) {
       ui.menu(ev.currentTarget, [
+        { label: 'Leer a pantalla completa', icon: 'read', disabled: !body.value.trim(), onClick: function () {
+          saveLater.flush();
+          const target = id;
+          m.close(true);
+          if (target) openReader(target);
+        } },
         { label: 'Descargar como .txt', icon: 'download', onClick: function () {
           saveLater.flush();
           const name = (title.value.trim() || 'apunte').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
@@ -111,6 +117,80 @@
     setTimeout(function () { (note ? body : title).focus(); }, 30);
   }
 
+  /* ── Modo lectura ─────────────────────────────────────────
+     Pantalla limpia, sin menús, con la letra más grande. Líneas que empiezan
+     por «# » son títulos y por «- » o «* », puntos de una lista. */
+
+  const READ_KEY = 'universityOS.readSize';
+  const READ_SIZES = [17, 19, 21, 24, 28];
+  let reader = null;
+
+  function readSize() {
+    let i = 1;
+    try { i = Number(localStorage.getItem(READ_KEY)); } catch (e) { /* bloqueado */ }
+    return READ_SIZES[i] != null ? i : 1;
+  }
+
+  function readBody(text) {
+    const out = [];
+    let list = null;
+    text.split(/\r?\n/).forEach(function (line) {
+      const t = line.trim();
+      const bullet = /^[-*•]\s+/.test(t);
+      if (!bullet) list = null;
+      if (!t) return;
+      const h = /^(#{1,3})\s+(.*)$/.exec(t);
+      if (h) out.push(el(h[1].length === 1 ? 'h2' : 'h3', { text: h[2] }));
+      else if (bullet) {
+        if (!list) { list = el('ul'); out.push(list); }
+        list.appendChild(el('li', { text: t.replace(/^[-*•]\s+/, '') }));
+      } else out.push(el('p', { text: line }));
+    });
+    return out;
+  }
+
+  function closeReader() {
+    if (!reader) return;
+    reader.remove();
+    reader = null;
+    document.body.classList.remove('has-reader');
+  }
+
+  function openReader(noteId) {
+    const n = S.note(noteId);
+    if (!n) return;
+    closeReader();
+    const s = S.subject(n.subjectId);
+    let size = readSize();
+    const article = el('article', { class: 'reader__text', style: { '--read-fs': READ_SIZES[size] + 'px' } }, [
+      el('p', { class: 'reader__eyebrow', text: s ? s.name : '' }),
+      el('h1', { class: 'reader__title', text: n.title || 'Sin título' })
+    ].concat(readBody(n.body)));
+    const setSize = function (d) {
+      size = Math.max(0, Math.min(READ_SIZES.length - 1, size + d));
+      article.style.setProperty('--read-fs', READ_SIZES[size] + 'px');
+      try { localStorage.setItem(READ_KEY, String(size)); } catch (e) { /* bloqueado */ }
+    };
+    reader = el('div', { class: 'reader', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leer: ' + (n.title || 'apunte') }, [
+      el('div', { class: 'reader__bar' }, [
+        ui.button('A−', { size: 'sm', kind: 'ghost', title: 'Letra más pequeña', onClick: function () { setSize(-1); } }),
+        ui.button('A+', { size: 'sm', kind: 'ghost', title: 'Letra más grande', onClick: function () { setSize(1); } }),
+        el('span', { class: 'reader__spacer' }),
+        ui.button('Editar', { size: 'sm', kind: 'ghost', icon: 'edit', onClick: function () { closeReader(); openEditor(noteId); } }),
+        ui.iconButton('x', 'Cerrar (Esc)', closeReader, { size: 'sm' })
+      ]),
+      el('div', { class: 'reader__scroll', tabindex: '-1' }, article)
+    ]);
+    document.body.appendChild(reader);
+    document.body.classList.add('has-reader');
+    reader.querySelector('.reader__scroll').focus();
+  }
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && reader && !ui.topModal()) { ev.stopPropagation(); closeReader(); }
+  }, true);
+  window.addEventListener('hashchange', closeReader);
+
   /* ── Vista ───────────────────────────────────────────────── */
 
   /** Fila compacta (ficha del tema). */
@@ -134,8 +214,10 @@
       el('div', { class: 'ncard__foot' }, [
         unit ? el('span', { class: 'ncard__unit', text: unit.title }) : el('span', { class: 'ncard__unit is-muted', text: 'Sin tema' }),
         el('span', { class: 'ncard__date', text: U.relTime(n.updatedAt) }),
+        n.body.trim() ? ui.iconButton('read', 'Leer a pantalla completa', function () { openReader(n.id); }, { size: 'sm' }) : null,
         ui.iconButton('more', 'Más acciones', function (ev) {
           ui.menu(ev.currentTarget, [
+            { label: 'Leer a pantalla completa', icon: 'read', disabled: !n.body.trim(), onClick: function () { openReader(n.id); } },
             { label: n.pinned ? 'Desfijar' : 'Fijar arriba', icon: 'pin', onClick: function () { togglePin(n.id); } },
             'sep',
             { label: 'Eliminar', icon: 'trash', danger: true, onClick: function () { remove(n.id); } }
@@ -184,5 +266,5 @@
     ]);
   }
 
-  UOS.feature.notes = { renderTab, openEditor, row, remove };
+  UOS.feature.notes = { renderTab, openEditor, row, remove, openReader };
 })();

@@ -171,9 +171,9 @@ UOS.app = (function () {
     });
   }
 
-  const THEME_CYCLE = { auto: 'light', light: 'dark', dark: 'auto' };
-  const THEME_LABEL = { auto: 'Tema automático', light: 'Tema claro', dark: 'Tema oscuro' };
-  const THEME_ICON = { auto: 'monitor', light: 'sun', dark: 'moon' };
+  const THEME_CYCLE = { auto: 'light', light: 'paper', paper: 'dark', dark: 'auto' };
+  const THEME_LABEL = { auto: 'Tema automático', light: 'Tema claro', dark: 'Tema oscuro', paper: 'Tema papel' };
+  const THEME_ICON = { auto: 'monitor', light: 'sun', dark: 'moon', paper: 'book' };
 
   function paintThemeButton() {
     const t = S.settings().theme;

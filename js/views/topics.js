@@ -60,6 +60,7 @@
         on: { click: function () { openSheet(u.id); } }
       }, el('span', { text: u.title })),
       el('span', { class: 'urow__meta' }, [
+        u.tags.map(function (id) { const t = U.byId(U.UNIT_TAGS, id); return ui.badge(t.name, t.tone); }),
         exams.slice(0, 2).map(function (a) {
           return el('span', { class: 'badge badge--accent', title: a.title + (a.date ? ' · ' + U.fmtDate(a.date) : ''),
             text: (a.title || U.nameOf(U.ASSESSMENT_TYPES, a.type)) + (a.date ? ' · ' + U.relDay(a.date).toLowerCase() : '') });
@@ -88,6 +89,8 @@
     ]);
   }
 
+  const tagFilter = {};      // por asignatura: la etiqueta por la que se filtra (solo en memoria)
+
   function renderTab(s) {
     const list = S.units(s.id);
     const c = C.unitCounts(list);
@@ -106,9 +109,25 @@
       UOS.feature.subjects.statusLegend(c)
     ]) : null;
 
+    const usedTags = U.UNIT_TAGS.filter(function (t) { return list.some(function (u) { return u.tags.indexOf(t.id) > -1; }); });
+    if (tagFilter[s.id] && !usedTags.some(function (t) { return t.id === tagFilter[s.id]; })) delete tagFilter[s.id];
+    const tf = tagFilter[s.id] || '';
+    const filterBar = usedTags.length ? el('div', { class: 'tagfilter', role: 'tablist', 'aria-label': 'Filtrar por etiqueta' }, [
+      I.get('tag', 14),
+      [{ id: '', name: 'Todos' }].concat(usedTags).map(function (t) {
+        const n = t.id ? list.filter(function (u) { return u.tags.indexOf(t.id) > -1; }).length : list.length;
+        return el('button', {
+          type: 'button', role: 'tab', class: 'tagfilter__btn' + (tf === t.id ? ' is-on' : ''), 'aria-selected': String(tf === t.id), 'data-focus-key': 'tag-' + (t.id || 'all'),
+          on: { click: function () { if (t.id) tagFilter[s.id] = t.id; else delete tagFilter[s.id]; UOS.router.refresh(); } }
+        }, [el('span', { text: t.name }), el('span', { class: 'seg__count', text: String(n) })]);
+      })
+    ].flat()) : null;
+    const rowsShown = list.map(function (u, i) { return tf && u.tags.indexOf(tf) < 0 ? null : unitRow(u, i, list, s, ctx); });
+
     const body = list.length
       ? el('div', { class: 'card card--list' }, [
-        el('div', { class: 'urows' }, list.map(function (u, i) { return unitRow(u, i, list, s, ctx); })),
+        filterBar,
+        el('div', { class: 'urows' }, rowsShown),
         addBox(s)
       ])
       : el('div', { class: 'card card--list' }, [
@@ -295,6 +314,13 @@
           el('p', { class: 'unit-sheet__pos', text: 'Tema ' + (idx + 1) + ' de ' + list.length }),
           title,
           statuses,
+          el('div', { class: 'tagpick', role: 'group', 'aria-label': 'Etiquetas' }, [I.get('tag', 14)].concat(U.UNIT_TAGS.map(function (t) {
+            const on = u.tags.indexOf(t.id) > -1;
+            return el('button', {
+              type: 'button', class: 'tagpick__btn tagpick__btn--' + t.tone + (on ? ' is-on' : ''), 'aria-pressed': String(on), 'data-focus-key': 'tagp-' + t.id,
+              on: { click: function () { S.saveUnit({ id: u.id, tags: on ? u.tags.filter(function (x) { return x !== t.id; }) : u.tags.concat([t.id]) }); } }
+            }, [on ? I.get('check', 12) : null, el('span', { text: t.name })]);
+          }))),
           u.statusAt ? el('p', { class: 'muted small', text: 'Estado cambiado ' + U.relTime(u.statusAt) + ' (' + U.fmtStamp(u.statusAt) + ')' +
             (rev ? ' · próximo repaso: ' + U.relDay(rev.due).toLowerCase() : '') }) : null,
 

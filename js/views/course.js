@@ -159,7 +159,7 @@
       if (!s) return;
       const v = p.v;
       if (v.choice === 'pass') {
-        const rec = S.saveRecord({ subjectId: s.id, name: s.name, code: s.code, credits: s.credits, semester: s.semester, year: year, grade: v.passGrade, recognized: false });
+        const rec = S.saveRecord({ subjectId: s.id, name: s.name, code: s.code, credits: s.credits, semester: s.semester, level: s.level, year: year, grade: v.passGrade, recognized: false });
         if (rec) undo.records.push(rec.id);
         undo.subjects.push(s);
         S.saveSubject({ id: s.id, archived: true });

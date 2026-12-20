@@ -9,7 +9,7 @@ UOS.utils = (function () {
   /* La versión va en tres sitios que deben coincidir: aquí, CACHE en sw.js y
      data-build en index.html. Cambiar CACHE es lo que obliga al móvil a
      descargar la versión nueva. */
-  const VERSION = '1.8.0';
+  const VERSION = '1.14.0';
   const BUILD_DATE = '2026-12-17';
   const CACHE_PREFIX = 'university-os-v';
   // Solo el tema y el aspecto van en localStorage: hay que leerlos antes de pintar.
@@ -249,6 +249,14 @@ UOS.utils = (function () {
     { id: 'slate', name: 'Gris', hex: '#64748b' }
   ];
 
+  // Curso de la carrera al que pertenece una asignatura (1.º, 2.º…).
+  const LEVELS = [
+    { id: '', name: 'Sin indicar' },
+    { id: '1', name: '1.º curso' }, { id: '2', name: '2.º curso' }, { id: '3', name: '3.º curso' },
+    { id: '4', name: '4.º curso' }, { id: '5', name: '5.º curso' }, { id: '6', name: '6.º curso' }
+  ];
+  // Pantallas con filtro de periodo y curso (cuando cada una lleva el suyo).
+  const SCOPE_SCREENS = ['dashboard', 'subjects', 'assessments', 'calendar', 'transcript'];
   const SEMESTERS = [
     { id: '', name: 'Sin indicar' },
     { id: '1C', name: '1.er cuatrimestre' },
@@ -301,6 +309,12 @@ UOS.utils = (function () {
     { id: 'thesis', name: 'Trabajo de fin de grado' },
     { id: 'other', name: 'Otra' }
   ];
+  // Etiquetas de los temas (las pone el usuario).
+  const UNIT_TAGS = [
+    { id: 'sure', name: 'Entra seguro', tone: 'accent' },
+    { id: 'hard', name: 'Difícil', tone: 'danger' },
+    { id: 'review', name: 'Repasar', tone: 'warning' }
+  ];
   const CALLS = [
     { id: '', name: 'Sin indicar' },
     { id: 'ord', name: 'Ordinaria' },
@@ -340,6 +354,7 @@ UOS.utils = (function () {
   /** Tarjetas del inicio, en su orden de siempre (col: columna en pantallas anchas). */
   const DASH_CARDS = [
     { id: 'stats', name: 'Cifras de arriba', col: 'top' },
+    { id: 'backup', name: 'Aviso de copia de seguridad', col: 'main' },
     { id: 'nextExam', name: 'Próximo examen', col: 'main' },
     { id: 'today', name: 'Para hoy', col: 'main' },
     { id: 'queue', name: 'Qué estudiar ahora', col: 'side' },
@@ -425,7 +440,7 @@ UOS.utils = (function () {
     fmtNum, fmtBytes, plural, pct, norm, fold, markText,
     el, append, clear, debounce,
     SUBJECT_COLORS, SEMESTERS, UNIT_STATUS, CONF_LEVELS, ASSESSMENT_TYPES, DOC_CATEGORIES, EVENT_KINDS, KIND_LABEL,
-    RECORD_TYPES, CALLS, academicYear, nextYear,
+    RECORD_TYPES, CALLS, UNIT_TAGS, LEVELS, SCOPE_SCREENS, academicYear, nextYear,
     ACCENTS, TEXT_SIZES, DENSITIES, NAV_ITEMS, TABBAR_DEFAULT, DASH_CARDS, LOOK_KEY,
     byId, nameOf, colorHex, fileExt, fileKind, guessCategory
   };

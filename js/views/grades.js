@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const U = UOS.utils, S = UOS.store, C = UOS.calc, ui = UOS.ui, el = U.el;
+  const U = UOS.utils, S = UOS.store, C = UOS.calc, ui = UOS.ui, I = UOS.icons, el = U.el;
   UOS.feature = UOS.feature || {};
 
   const sims = {};                          // por asignatura: { idDeBloque: nota supuesta } (solo en memoria)
@@ -178,7 +178,9 @@
     if (!c) return;
     const form = ui.form([
       { name: 'grade', label: 'Nota (sobre 10)', type: 'number', min: 0, max: 10, step: 0.01, inputmode: 'decimal', autofocus: true,
-        hint: 'Para lo que no tiene examen ni entrega en la app, como la participación.' }
+        hint: 'Para lo que no tiene examen ni entrega en la app, como la participación.' },
+      c.log.length ? { type: 'heading', label: 'Notas anteriores',
+        hint: c.log.slice().reverse().map(function (h) { return fmt(h.g) + ' (cambiada ' + U.fmtStamp(h.at) + ')'; }).join(' · ') } : null
     ], { grade: c.grade }, { onSubmit: function () { if (save()) m.close(true); } });
     function setGrade(g) {
       const cur = S.subject(sid);
@@ -212,6 +214,40 @@
     return list.map(function (c) { return '«' + c.name + '» (mínimo ' + fmt(c.minGrade) + ')'; }).join(', ');
   }
 
+  /** Tu objetivo de nota en esta asignatura, y si lo alcanzas (solo con lo calificado). */
+  function targetLine(s, ev) {
+    const edit = function () { openTarget(s.id); };
+    if (ev.target == null) {
+      return el('div', { class: 'target-line' }, [el('span', { class: 'small muted', text: '¿Quieres más que un 5?' }),
+        ui.button('Poner nota objetivo', { size: 'sm', kind: 'ghost', icon: 'target', onClick: edit })]);
+    }
+    let txt;
+    if (ev.final != null) txt = ev.final >= ev.target - 1e-9 && ev.passed ? 'Objetivo conseguido' : 'Te quedaste a ' + fmt(ev.target - ev.final) + ' de tu objetivo';
+    else if (ev.current != null) txt = 'Con un 10 en lo que queda llegarías a ' + fmt(ev.points + (100 - ev.gradedW) / 10) + (ev.points + (100 - ev.gradedW) / 10 < ev.target - 1e-9 ? ': ya no llegas.' : ' · mira la calculadora.');
+    else txt = 'Aún no hay notas.';
+    return el('div', { class: 'target-line' }, [
+      ui.badge('Objetivo ' + fmt(ev.target), 'accent'),
+      el('span', { class: 'small muted', text: txt }),
+      ui.iconButton('edit', 'Cambiar la nota objetivo', edit, { size: 'sm' })
+    ]);
+  }
+
+  function openTarget(sid) {
+    const s = S.subject(sid);
+    if (!s) return;
+    const form = ui.form([
+      { name: 'targetGrade', label: 'Nota que quieres sacar', type: 'number', min: 5, max: 10, step: 0.1, inputmode: 'decimal', autofocus: true,
+        hint: 'Entre 5 y 10. La calculadora te dirá qué necesitas para llegar. Déjalo vacío para quitarlo.' }
+    ], { targetGrade: s.targetGrade }, { onSubmit: function () { if (save()) m.close(true); } });
+    function save() {
+      if (!form.validate()) return false;
+      S.saveSubject({ id: sid, targetGrade: form.get().targetGrade });
+      return true;
+    }
+    const m = ui.modal({ title: 'Nota objetivo', subtitle: s.name, size: 'sm', body: form.node,
+      actions: [{ spacer: true }, { label: 'Cancelar', kind: 'ghost' }, { label: 'Guardar', kind: 'primary', primary: true, onClick: save }] });
+  }
+
   function summaryCard(s, ev) {
     const parts = [];
     if (!ev.valid) {
@@ -239,10 +275,17 @@
     if (ev.fails.length) {
       parts.push(el('p', { class: 'note-box note-box--warning', text: 'No llegas al mínimo de ' + failText(ev.fails) + ': con eso no se aprueba, sea cual sea la media.' }));
     }
+    parts.push(targetLine(s, ev));
     if (ev.notes) {
       parts.push(el('div', { class: 'note-box' }, [el('strong', { text: 'Reglas de la guía' }), el('p', { class: 'prewrap', text: ev.notes })]));
     }
     return ui.card({ title: 'Tu nota', icon: 'award', body: el('div', { class: 'stack stack--tight' }, parts) });
+  }
+
+  function targetLabel(t, ev) {
+    const base = { 5: 'Para aprobar (5)', 7: 'Para notable (7)', 9: 'Para sobresaliente (9)' }[t];
+    if (ev && ev.target === t) return 'Tu objetivo (' + fmt(t) + ')' + (base ? ' · ' + base.replace(/^Para /, '').replace(/ \(\d\)$/, '') : '');
+    return base || 'Para un ' + fmt(t);
   }
 
   function needText(n) {
@@ -264,8 +307,8 @@
       if (r.mode === 'need') {
         out.appendChild(el('p', null, [el('span', { text: 'En ' }), el('strong', { text: '«' + r.comp.name + '»' }), el('span', { text: ' necesitas:' })]));
         out.appendChild(el('dl', { class: 'needs' }, r.needs.map(function (n) {
-          return [el('dt', { text: { 5: 'Para aprobar (5)', 7: 'Para notable (7)', 9: 'Para sobresaliente (9)' }[n.target] }),
-            el('dd', { class: n.possible ? null : 'is-off', text: needText(n) })];
+          return [el('dt', { class: ev.target === n.target ? 'is-target' : null, text: targetLabel(n.target, ev) }),
+            el('dd', { class: (n.possible ? '' : 'is-off') + (ev.target === n.target ? ' is-target' : ''), text: needText(n) })];
         })));
       } else if (r.mode === 'final') {
         out.appendChild(el('p', null, [el('span', { text: 'Con esas notas sacarías un ' }), el('strong', { text: fmt(r.final) }),
@@ -310,10 +353,82 @@
     });
   }
 
+  /* ── Simulador de la extraordinaria ──────────────────────── */
+
+  const extraKeep = {};     // por asignatura: bloques que te guardan (solo mientras la app está abierta)
+
+  /** Nota que hace falta en lo que repites (la misma en todos los bloques repetidos) para llegar a target. */
+  function extraNeed(ev, keep, target) {
+    let K = 0, W = 0, floor = 0;
+    const kept = [], redo = [], broken = [];
+    ev.comps.forEach(function (c) {
+      if (keep.has(c.id) && c.grade != null) {
+        K += c.weight * c.grade; kept.push(c);
+        if (c.minGrade != null && c.grade < c.minGrade - 1e-9) broken.push(c);
+      } else {
+        W += c.weight; redo.push(c);
+        if (c.minGrade != null) floor = Math.max(floor, c.minGrade);
+      }
+    });
+    if (!W) return { kept: kept, redo: redo, broken: broken, none: true, final: K / 100 };
+    const raw = (target * 100 - K) / W;
+    const need = Math.max(raw, floor, 0);
+    return { kept: kept, redo: redo, broken: broken, need: need, atMin: floor > raw && floor > 0, possible: need <= 10 + 1e-9 && !broken.length };
+  }
+
+  function extraCard(s, ev) {
+    if (ev.final == null || ev.passed) return null;
+    if (!extraKeep[s.id]) {
+      extraKeep[s.id] = new Set(ev.comps.filter(function (c) {
+        return c.grade != null && c.grade >= Math.max(5, c.minGrade || 0) - 1e-9;
+      }).map(function (c) { return c.id; }));
+    }
+    const keep = extraKeep[s.id];
+    const out = el('div', { class: 'calc__out', 'aria-live': 'polite' });
+    function paint() {
+      U.clear(out);
+      const r5 = extraNeed(ev, keep, 5);
+      if (r5.none) {
+        out.appendChild(el('p', { text: 'Si te guardan todos los bloques, la nota sería ' + fmt(r5.final) + ': no queda nada que repetir.' }));
+        return;
+      }
+      out.appendChild(el('p', null, [el('span', { text: 'Repites: ' }), el('strong', { text: r5.redo.map(function (c) { return '«' + c.name + '»'; }).join(', ') }),
+        el('span', { text: ' (' + pct(r5.redo.reduce(function (n, c) { return n + c.weight; }, 0)) + ' de la nota).' })]));
+      const targets = [5, 7, 9];
+      if (ev.target != null && targets.indexOf(ev.target) < 0) targets.push(ev.target);
+      targets.sort(function (a, b) { return a - b; });
+      out.appendChild(el('dl', { class: 'needs' }, targets.map(function (t) {
+        const r = extraNeed(ev, keep, t);
+        return [el('dt', { class: ev.target === t ? 'is-target' : null, text: targetLabel(t, ev) }),
+          el('dd', { class: r.possible ? null : 'is-off', text: needText({ need: r.need, possible: r.possible, atMin: r.atMin }) })];
+      })));
+      if (r5.broken.length) out.appendChild(el('p', { class: 'note-box note-box--warning', text: 'Te guardas ' + failText(r5.broken) + ' sin llegar a su mínimo: así no se aprueba. Desmárcalo si lo repites.' }));
+      if (r5.redo.length > 1) out.appendChild(el('p', { class: 'small muted', text: 'Supone la misma nota en todo lo que repites.' }));
+    }
+    const rows = ev.comps.map(function (c) {
+      const cb = el('input', { type: 'checkbox', checked: keep.has(c.id), disabled: c.grade == null, 'data-focus-key': 'xk-' + c.id });
+      cb.addEventListener('change', function () { if (cb.checked) keep.add(c.id); else keep.delete(c.id); paint(); });
+      return el('label', { class: 'check' }, [cb, el('span', { class: 'check__box' }, I.get('check', 12)),
+        el('span', { class: 'check__label' }, [el('span', { text: c.name }),
+          el('small', { class: 'muted', text: ' · ' + pct(c.weight) + ' · ' + (c.grade != null ? 'tienes ' + fmt(c.grade) : 'sin nota') + (c.minGrade != null ? ' · mínimo ' + fmt(c.minGrade) : '') })])]);
+    });
+    paint();
+    return ui.card({
+      title: 'Para la extraordinaria', icon: 'target',
+      body: el('div', { class: 'calc' }, [
+        el('p', { class: 'muted small', text: 'Marca los bloques que te guardan para la extraordinaria (lo dice la guía docente) y te digo qué necesitas en el resto. No se guarda nada.' }),
+        el('div', { class: 'stack stack--tight' }, rows),
+        out
+      ])
+    });
+  }
+
   function schemeCard(s, ev) {
     const rows = ev.comps.map(function (c) {
       const meta = [pct(c.weight)];
       if (c.minGrade != null) meta.push('mínimo ' + fmt(c.minGrade));
+      const own = s.evaluation.find(function (x) { return x.id === c.id; });
+      if (c.direct && own && own.log.length) meta.push('antes ' + own.log.slice(-3).map(function (h) { return fmt(h.g); }).join(' → '));
       if (!c.direct) meta.push(c.graded + ' de ' + c.linked.length + ' calificadas' + (c.ownWeights ? ' · con sus pesos' : ''));
       else meta.push('sin evaluaciones en la app');
       const low = c.grade != null && (c.grade < 5 || (c.minGrade != null && c.grade < c.minGrade));
@@ -355,7 +470,7 @@
       })), evo]);
     }
     return el('div', { class: 'overview' }, [
-      el('div', { class: 'overview__main' }, [summaryCard(s, ev), evo, calcCard(s, ev)]),
+      el('div', { class: 'overview__main' }, [summaryCard(s, ev), extraCard(s, ev), evo, calcCard(s, ev)]),
       el('div', { class: 'overview__side' }, [schemeCard(s, ev)])
     ]);
   }
@@ -377,8 +492,9 @@
         : r.need.value <= 0 ? 'Ya tienes el aprobado'
         : 'Necesitas un ' + fmt(r.need.value) + ' en «' + r.need.comp.name + '» para aprobar';
     }
+    if (r.toTarget && r.toTarget.possible && r.toTarget.value > 0) need += (need ? ' · ' : '') + 'un ' + fmt(r.toTarget.value) + ' para tu objetivo (' + fmt(ev.target) + ')';
     return { value: ev.current, detail: 'Llevas esto · ' + pct(ev.gradedW) + ' de la nota calificado', need: need };
   }
 
-  UOS.feature.grades = { renderTab, openEditor, openDirect, parseGuide, summary };
+  UOS.feature.grades = { renderTab, openEditor, openDirect, parseGuide, summary, extraNeed };
 })();

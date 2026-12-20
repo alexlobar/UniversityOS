@@ -2,7 +2,7 @@
 
 Sistema operativo académico personal: tus asignaturas con sus temas, documentos (PDF, PowerPoint…), apuntes y evaluaciones, el tiempo que estudias, un calendario y un inicio que te dice qué viene, qué estudiar ahora y cómo vas. HTML, CSS y JavaScript vanilla: sin dependencias, sin build, offline, con los datos en **IndexedDB** de este navegador.
 
-**Versión documentada: 1.8.0** (17-12-2026) · base de datos versión **4** · copias con esquema **8**.
+**Versión documentada: 1.14.0** (19-12-2026) · base de datos versión **4** · copias con esquema **10**.
 
 Dentro de la app, *Ajustes → Privacidad y versión → Registro de cambios* (`#/novedades`) enseña esta misma lista, y al actualizarse avisa una vez de lo nuevo. Cada versión nueva añade su entrada arriba en `js/views/changelog.js`.
 
@@ -18,6 +18,12 @@ Dentro de la app, *Ajustes → Privacidad y versión → Registro de cambios* (`
 | 1.6.0 | Fase 7 y 8 (sin IA ni contraseña, descartadas): **buscar dentro** de Word, PowerPoint, Excel, OpenDocument y archivos de texto (Ctrl K, con el trozo y la diapositiva), **leer su texto** en la app con buscador dentro, y **combinar** los datos de dos dispositivos con un archivo (Ajustes → *Móvil y ordenador*), sin reemplazar nada y respetando lo borrado |
 | 1.7.0 | **Asistencia a clase** (límite de faltas de la guía docente, faltas apuntadas desde la asignatura o la clase del calendario, aviso en el inicio), **media objetivo** en el expediente (qué media necesitas en lo que te queda) y **pomodoro** en el cronómetro (bloques con aviso y descanso que no cuenta) |
 | 1.8.0 | **Cerrar el curso** (aprobadas al expediente, **suspendidas arrastradas** al curso siguiente con su intento guardado, deshacer), **pegar el horario** de clases como clases semanales, **modo concentración** del cronómetro y **apariencia**: color principal, tamaño de letra, densidad, barra del móvil e inicio a tu gusto |
+| 1.8.1 | Expediente: etiquetas de **ordinaria / extraordinaria**, carácter y MH; tarjeta *Por convocatoria* |
+| 1.9.0 | Nuevo formato: nota y estado en las tarjetas de asignaturas, cuenta atrás en evaluaciones, colores de asignatura en el calendario, inicio más marcado, filtro y media por convocatoria en el expediente |
+| 1.10.0 | Simulador de la **extraordinaria**, **evolución de la media**, **créditos por carácter** del plan, **semana en horario**, **modo lectura** de apuntes, **tema papel**, **etiquetas** en los temas, **aviso de copia** en el inicio e **historial de notas** |
+| 1.11.0 | **Nota objetivo** por asignatura, **curso de la carrera** en asignaturas y expediente, y **filtro por periodo y curso** en el inicio, Asignaturas, Evaluaciones, Calendario y Expediente |
+| 1.12.0 | **Curso y periodo de varias asignaturas a la vez**, **media por curso de la carrera**, **color por curso** y **filtro común o por pantalla** |
+| 1.13.0 | Nuevo formato del expediente (pastillas de créditos, curso y cuatrimestre; nota por calificación), progreso por curso, pendientes de cursos anteriores, **plan de matrícula**, carga por cuatrimestre, **pegar fechas de examen**, notas de corte, **mapa de la carrera** y resumen del cuatrimestre (js/views/career.js, esquema 11) |
 
 El análisis, la arquitectura, el esquema completo y el plan por fases están en [`ARQUITECTURA.md`](ARQUITECTURA.md). Sigue la estructura de `../Base-app-web.md`.
 
@@ -149,8 +155,8 @@ Ejemplo de copia (`university-os-AAAA-MM-DD.json`):
 ```json
 {
   "kind": "university-os-backup",
-  "schema": 8,
-  "app": "1.8.0",
+  "schema": 10,
+  "app": "1.14.0",
   "exportedAt": "2026-12-17T10:00:00.000Z",
   "data": {
     "subjects": [{ "id": "…", "name": "Cálculo II", "credits": 6, "color": "indigo",
@@ -166,7 +172,7 @@ Ejemplo de copia (`university-os-AAAA-MM-DD.json`):
 }
 ```
 
-Las copias anteriores se siguen importando: las de la 1.0.0 (esquema 1) llegan sin sesiones ni eventos, las de la 1.1 (esquema 2) sin reparto de la nota, las de la 1.2 (esquema 3) sin expediente, las de la 1.3 (esquema 4) sin horas del plan ni objetivos semanales y las de la 1.4 (esquema 5) sin confianza ni errores. Las de la 1.6 (esquema 6) añaden el registro de borrados, que las versiones anteriores ignoran, y llegan sin asistencia, media objetivo ni pomodoro; las de la 1.7 (esquema 7), sin asignaturas arrastradas ni aspecto. Una copia nueva **no** entra en una app más antigua (se avisa): así no se pierde nada sin decirlo.
+Las copias anteriores se siguen importando: las de la 1.0.0 (esquema 1) llegan sin sesiones ni eventos, las de la 1.1 (esquema 2) sin reparto de la nota, las de la 1.2 (esquema 3) sin expediente, las de la 1.3 (esquema 4) sin horas del plan ni objetivos semanales y las de la 1.4 (esquema 5) sin confianza ni errores. Las de la 1.6 (esquema 6) añaden el registro de borrados, que las versiones anteriores ignoran, y llegan sin asistencia, media objetivo ni pomodoro; las de la 1.7 (esquema 7), sin asignaturas arrastradas ni aspecto; las de la 1.8 y 1.9 (esquema 8), sin etiquetas de temas, historial de notas ni créditos por carácter. Una copia nueva **no** entra en una app más antigua (se avisa): así no se pierde nada sin decirlo.
 
 **Dos copias.** La normal (`.json`, o `.txt` compartido en el móvil) **no lleva el contenido de los documentos**: es ligera para hacerla a menudo. Al importarla en otro dispositivo, los documentos que faltan salen marcados *No está en este dispositivo* y se pueden volver a subir sin perder su tema ni su categoría. La **copia completa** (`university-os-completa-AAAA-MM-DD.zip`, desde *Ajustes → Copias*) lleva además el contenido, en carpetas legibles por asignatura (`documentos/Cálculo II/Tema 1.pdf`), un `university-os.json` y un `LEEME.txt`; se importa con el mismo botón, eligiendo el `.zip` tal cual (también si se descomprimió y se volvió a comprimir). Límite: 4 GB.
 

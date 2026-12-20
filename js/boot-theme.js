@@ -8,12 +8,13 @@
    (CSP) pueda prohibir cualquier script en línea. No usa nada de UOS. */
 (function () {
   'use strict';
-  var dark = false;
+  var dark = false, pref = 'auto';
   try {
-    var pref = localStorage.getItem('universityOS.theme') || 'auto';
+    pref = localStorage.getItem('universityOS.theme') || 'auto';
     dark = pref === 'dark' || (pref === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   } catch (e) { /* almacenamiento bloqueado: tema claro */ }
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  if (pref === 'paper') document.documentElement.setAttribute('data-paper', '');
   // Color principal, letra y densidad (Ajustes → Apariencia), también antes de pintar.
   try {
     var look = JSON.parse(localStorage.getItem('universityOS.look') || '{}') || {};

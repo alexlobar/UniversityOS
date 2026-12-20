@@ -58,6 +58,8 @@
       { name: 'grade', label: 'Nota obtenida', type: 'number', min: 0, max: 1000, step: 0.01, width: 'third', inputmode: 'decimal',
         validate: function (v, all) { return v != null && all.maxGrade != null && v > all.maxGrade ? 'No puede ser mayor que la nota máxima.' : ''; } },
       { name: 'maxGrade', label: 'Sobre', type: 'number', min: 1, max: 1000, step: 0.5, width: 'third', inputmode: 'decimal' },
+      a && a.gradeLog.length ? { type: 'heading', label: 'Notas anteriores',
+        hint: a.gradeLog.slice().reverse().map(function (h) { return U.fmtNum(h.g, 2) + (h.max !== 10 ? ' de ' + U.fmtNum(h.max) : '') + ' (cambiada ' + U.fmtStamp(h.at) + ')'; }).join(' · ') } : null,
       { name: 'notes', label: 'Notas', type: 'textarea', rows: 2, maxlength: 4000, placeholder: 'Qué entra exactamente, material permitido, criterios…' }
     ], values, {
       onSubmit: function () { if (save()) m.close(true); },
@@ -160,10 +162,18 @@
     let side;
     if (done && a.grade != null) side = el('span', { class: 'arow__grade', title: 'Nota obtenida', text: gradeText(a) });
     else if (done) side = el('span', { class: 'arow__when muted', text: 'Hecha' });
-    else if (days != null) side = el('span', { class: 'arow__when' + (late ? ' is-late' : days <= 3 ? ' is-soon' : ''), text: U.relDay(a.date) });
+    else if (days != null && days >= 0 && days <= 7) {
+      // Cuenta atrás destacada la última semana
+      side = el('span', { class: 'arow__count arow__count--' + (days <= 3 ? 'hot' : 'warm'), title: U.relDay(a.date) }, [
+        el('strong', { text: days === 0 ? 'Hoy' : String(days) }),
+        days === 0 ? null : el('small', { text: days === 1 ? 'día' : 'días' })
+      ]);
+    }
+    else if (days != null) side = el('span', { class: 'arow__when' + (late ? ' is-late' : ''), text: U.relDay(a.date) });
     else side = el('span', { class: 'arow__when muted', text: 'Sin fecha' });
 
-    return el('div', { class: 'arow' + (done ? ' is-done' : '') + (late ? ' is-late' : '') + (o.compact ? ' arow--compact' : '') }, [
+    return el('div', { class: 'arow arow--' + (exam ? 'exam' : 'task') + (done ? ' is-done' : '') + (late ? ' is-late' : '') + (o.compact ? ' arow--compact' : ''),
+      style: s ? { '--c': U.colorHex(s.color) } : null }, [
       el('button', {
         type: 'button', class: 'arow__check', role: 'checkbox', 'aria-checked': String(done),
         'aria-label': (done ? 'Marcar como pendiente: ' : 'Marcar como hecha: ') + a.title,
@@ -245,7 +255,7 @@
     nav: 'assessments',
     title: function () { return 'Evaluaciones'; },
     render: function () {
-      const active = new Set(S.subjects({ archived: false }).map(function (s) { return s.id; }));
+      const active = new Set(C.scopedSubjects().map(function (s) { return s.id; }));
       const all = S.assessments().filter(function (a) { return active.has(a.subjectId); });
       const list = all.filter(function (a) {
         if (viewState.filter === 'all') return true;
@@ -257,7 +267,8 @@
       const head = ui.pageHead({
         title: 'Evaluaciones',
         subtitle: U.plural(nExams, 'examen pendiente', 'exámenes pendientes') + ' · ' + U.plural(nTasks, 'entrega pendiente', 'entregas pendientes'),
-        actions: [ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
+        actions: [ui.button('Pegar fechas de examen', { icon: 'list', title: 'Pegar el calendario de exámenes de la facultad', onClick: function () { UOS.feature.career.openExamPaste(); } }),
+          ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
       });
 
       const filter = el('div', { class: 'seg seg--tabs', role: 'tablist' }, [['all', 'Todas'], ['exam', 'Exámenes'], ['task', 'Trabajos y prácticas']].map(function (x) {
@@ -280,7 +291,7 @@
         const secs = sections(list, { showSubject: true }, viewState);
         body = secs.length ? el('div', { class: 'stack' }, secs) : ui.empty({ compact: true, icon: 'search', title: 'Nada con este filtro' });
       }
-      return el('div', { class: 'page' }, [head, all.length ? filter : null, body]);
+      return el('div', { class: 'page' }, [head, UOS.feature.scope.bar(), all.length ? filter : null, body]);
     }
   };
 

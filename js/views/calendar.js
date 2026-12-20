@@ -7,14 +7,14 @@
   const U = UOS.utils, I = UOS.icons, S = UOS.store, ui = UOS.ui, el = U.el;
   UOS.feature = UOS.feature || {};
 
-  const state = { selected: null };
+  const state = { selected: null, weekGrid: false };
   const cap = function (t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; };
   const monthKey = function (k) { return k.slice(0, 7); };
   const isMonth = function (m) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(m || ''); };
 
   /* ── Datos por día ───────────────────────────────────────── */
 
-  function visible(sid) { const s = sid ? S.subject(sid) : null; return !sid || (s && !s.archived); }
+  function visible(sid) { const s = sid ? S.subject(sid) : null; return !sid || (s && !s.archived && UOS.calc.inScope(s)); }
 
   /** Lo que hay entre dos fechas (incluidas), agrupado por día. */
   function collect(from, to) {
@@ -183,12 +183,14 @@
 
   function eventRow(e) {
     const s = e.subjectId ? S.subject(e.subjectId) : null;
-    return el('button', { type: 'button', class: 'erow erow--' + e.kind, 'data-focus-key': 'ev-' + e.id, on: { click: function () { openEventForm(e.id); } } }, [
+    const KIND_TONE = { class: 'neutral', tutoring: 'info', holiday: 'warning', other: 'neutral' };
+    return el('button', { type: 'button', class: 'erow erow--' + e.kind + (s ? ' erow--subject' : ''), style: s ? { '--c': U.colorHex(s.color) } : null,
+      'data-focus-key': 'ev-' + e.id, on: { click: function () { openEventForm(e.id); } } }, [
       el('span', { class: 'erow__time', text: eventTime(e) }),
       el('span', { class: 'erow__main' }, [
         el('span', { class: 'erow__title' }, [
           el('span', { class: 'erow__name', text: eventTitle(e) }),
-          e.kind === 'class' && !e.title ? null : el('span', { class: 'erow__kind', text: U.nameOf(U.EVENT_KINDS, e.kind) })
+          ui.badge(U.nameOf(U.EVENT_KINDS, e.kind), KIND_TONE[e.kind] || 'neutral')
         ]),
         el('span', { class: 'erow__meta' }, [
           s ? ui.subjectChip(s) : null,
@@ -373,9 +375,88 @@
 
     return el('div', { class: 'page' }, [
       head('month'),
+      UOS.feature.scope.bar(),
       navBar('#/calendario/' + prev, title, '#/calendario/' + next, '#/calendario', m === monthKey(today), 'month'),
       el('div', { class: 'cal-layout' }, [el('div', { class: 'card month-card' }, grid), panel])
     ]);
+  }
+
+  /* ── Semana en horario (rejilla por horas) ───────────────── */
+
+  const HOUR_PX = 48;
+  const toMin = function (t) { return Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)); };
+
+  /** Rejilla de lunes a viernes (y fin de semana si tiene algo) con cada cosa a su hora. */
+  function timeGrid(start, data, today) {
+    const days = [0, 1, 2, 3, 4, 5, 6].map(function (i) {
+      const k = U.addDays(start, i);
+      const d = data.get(k);
+      const timed = [], allDay = [];
+      if (d) {
+        d.events.forEach(function (e) {
+          const s = e.subjectId ? S.subject(e.subjectId) : null;
+          const x = { kind: e.kind, title: eventTitle(e), place: e.place, c: s ? U.colorHex(s.color) : null, open: function () { openEventForm(e.id); } };
+          if (e.time) { x.a = toMin(e.time); x.b = e.endTime ? toMin(e.endTime) : x.a + 60; x.label = eventTime(e); timed.push(x); } else allDay.push(x);
+        });
+        d.assessments.forEach(function (a) {
+          const s = S.subject(a.subjectId);
+          const x = { kind: 'assessment', title: a.title, place: a.place, c: s ? U.colorHex(s.color) : null, done: a.status === 'done',
+            open: function () { UOS.feature.assessments.openForm(a.id); } };
+          if (a.time) { x.a = toMin(a.time); x.b = x.a + 60; x.label = a.time; timed.push(x); } else allDay.push(x);
+        });
+      }
+      return { k: k, i: i, timed: timed, allDay: allDay, holiday: d && d.holiday };
+    }).filter(function (d) { return d.i < 5 || d.timed.length || d.allDay.length; });
+
+    let h0 = 8, h1 = 20;
+    days.forEach(function (d) { d.timed.forEach(function (x) { h0 = Math.min(h0, Math.floor(x.a / 60)); h1 = Math.max(h1, Math.ceil(x.b / 60)); }); });
+    h1 = Math.min(24, h1);
+    const height = (h1 - h0) * HOUR_PX;
+
+    // Lo que se solapa va en carriles, uno al lado del otro.
+    days.forEach(function (d) {
+      d.timed.sort(function (x, y) { return x.a - y.a || y.b - x.b; });
+      const lanes = [];
+      d.timed.forEach(function (x) {
+        let l = lanes.findIndex(function (end) { return end <= x.a; });
+        if (l < 0) { l = lanes.length; lanes.push(0); }
+        lanes[l] = x.b; x.lane = l;
+      });
+      d.lanes = Math.max(1, lanes.length);
+    });
+
+    const block = function (x, d) {
+      const top = (x.a - h0 * 60) / 60 * HOUR_PX, h = Math.max(22, (x.b - x.a) / 60 * HOUR_PX - 2);
+      return el('button', {
+        type: 'button', class: 'tblock tblock--' + x.kind + (x.done ? ' is-done' : ''), title: x.label + ' · ' + x.title + (x.place ? ' · ' + x.place : ''),
+        style: { top: top + 'px', height: h + 'px', left: 'calc(' + (x.lane / d.lanes * 100) + '% + 2px)', width: 'calc(' + (100 / d.lanes) + '% - 4px)', '--c': x.c || 'var(--text-3)' },
+        on: { click: x.open }
+      }, [el('span', { class: 'tblock__time', text: x.label }), el('span', { class: 'tblock__title', text: x.title }), x.place && h > 50 ? el('span', { class: 'tblock__place', text: x.place }) : null]);
+    };
+
+    const hours = [];
+    for (let h = h0; h < h1; h++) hours.push(h);
+    return el('div', { class: 'tgrid', style: { '--cols': String(days.length) } }, [
+      el('div', { class: 'tgrid__corner' }),
+      days.map(function (d) {
+        const dt = U.fromKey(d.k);
+        return el('div', { class: 'tgrid__dayhead' + (d.k === today ? ' is-today' : '') }, [
+          el('span', { text: U.WEEK_SHORT[d.i] }), el('strong', { text: String(dt.getDate()) })]);
+      }),
+      el('div', { class: 'tgrid__corner tgrid__corner--all', text: 'Día' }),
+      days.map(function (d) {
+        return el('div', { class: 'tgrid__all' + (d.holiday ? ' is-holiday' : '') }, d.allDay.map(function (x) {
+          return el('button', { type: 'button', class: 'tchip tchip--' + x.kind, style: x.c ? { '--c': x.c } : null, title: x.title, on: { click: x.open } }, x.title);
+        }));
+      }),
+      el('div', { class: 'tgrid__hours', style: { height: height + 'px' } }, hours.map(function (h) {
+        return el('span', { class: 'tgrid__hour', style: { top: (h - h0) * HOUR_PX + 'px' }, text: (h < 10 ? '0' : '') + h + ':00' });
+      })),
+      days.map(function (d) {
+        return el('div', { class: 'tgrid__col' + (d.k === today ? ' is-today' : '') + (d.holiday ? ' is-holiday' : ''), style: { height: height + 'px', '--hour': HOUR_PX + 'px' } },
+          d.timed.map(function (x) { return block(x, d); }));
+      })
+    ].flat());
   }
 
   /* ── Semana ──────────────────────────────────────────────── */
@@ -422,10 +503,21 @@
       ]);
     }));
 
+    const how = el('div', { class: 'seg', role: 'tablist', 'aria-label': 'Cómo ver la semana' }, [[false, 'Agenda', 'list'], [true, 'Horario', 'columns']].map(function (x) {
+      return el('button', {
+        type: 'button', role: 'tab', class: 'seg__btn' + (state.weekGrid === x[0] ? ' is-on' : ''), 'aria-selected': String(state.weekGrid === x[0]), 'data-focus-key': 'wk-' + x[1],
+        on: { click: function () { state.weekGrid = x[0]; UOS.router.refresh(); } }
+      }, [I.get(x[2], 14), el('span', { text: x[1] })]);
+    }));
+
     return el('div', { class: 'page' }, [
       head('week'),
+      UOS.feature.scope.bar(),
       navBar('#/calendario/semana/' + U.addDays(start, -7), title, '#/calendario/semana/' + U.addDays(start, 7), '#/calendario/semana', start === U.weekStart(today), 'week'),
-      el('div', { class: 'week-layout' }, [studyCard, el('div', { class: 'card agenda-card' }, agenda)])
+      how,
+      state.weekGrid
+        ? el('div', { class: 'card tgrid-card' }, timeGrid(start, data, today))
+        : el('div', { class: 'week-layout' }, [studyCard, el('div', { class: 'card agenda-card' }, agenda)])
     ]);
   }
 

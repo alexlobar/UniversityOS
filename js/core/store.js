@@ -12,9 +12,9 @@ UOS.store = (function () {
   // Esquema de las copias exportadas (2: sesiones y eventos; 3: sistema de evaluación y trabajos;
   // 4: expediente y datos del grado; 5: plan de estudio y objetivo semanal; 6: confianza y
   // errores de cada tema; 7: asistencia, media objetivo y pomodoro; 8: asignaturas arrastradas
-  // y aspecto). Sube aunque la base de datos no cambie: así una app anterior
+  // y aspecto; 9: etiquetas de temas, historial de notas y créditos por carácter; 10: curso de la carrera y nota objetivo; 11: créditos por curso, plan de matrícula y requisitos). Sube aunque la base de datos no cambie: así una app anterior
   // rechaza la copia en vez de importarla perdiendo los campos nuevos.
-  const SCHEMA = 8;
+  const SCHEMA = 11;
   const MAX_COMPONENTS = 20;              // bloques del sistema de evaluación de una asignatura
   const MAX_MEMBERS = 12;                 // integrantes de un trabajo en grupo
   const MAX_MISTAKES = 100;               // errores apuntados por tema
@@ -47,13 +47,14 @@ UOS.store = (function () {
 
   function defaultSettings() {
     return {
-      name: '', academicYear: '', degreeName: '', degreeCredits: null, theme: 'auto', backupEveryDays: 14, lastBackupAt: 0, pinnedFolds: [],
+      name: '', academicYear: '', degreeName: '', degreeCredits: null, creditsByType: {}, creditsPerLevel: null, enrolPlan: [], enrolPlanNames: {}, enrolPlanActive: 'A', requirements: [], theme: 'auto', backupEveryDays: 14, lastBackupAt: 0, pinnedFolds: [],
       studyDays: null, topicMinutes: null, seenVersion: '', targetAverage: null,
       pomodoro: { on: false, work: 25, rest: 5, longRest: 15 },
       // Aspecto de este dispositivo: color principal, letra y densidad; barra del móvil; tarjetas del inicio.
       look: { accent: 'indigo', text: 'normal', density: 'comfy' },
       tabbar: U.TABBAR_DEFAULT.slice(),
-      dash: { order: [], hidden: [] }
+      dash: { order: [], hidden: [] },
+      scope: { semester: '', level: '' }, scopeMode: 'shared', scopes: {}
     };
   }
 
@@ -78,6 +79,20 @@ UOS.store = (function () {
 
   /** Sistema de evaluación de la guía docente: bloques con peso (%), nota mínima y,
       si el bloque no tiene evaluaciones (participación…), su nota directa. Todo sobre 10. */
+  /** Historial de una nota: las notas que tuvo antes de cambiarla ({ g, max, at }), hasta 12. */
+  function cleanGradeLog(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (h) { return h && numOrNull(h.g, 0, 1000) != null; })
+      .map(function (h) { return { g: numOrNull(h.g, 0, 1000), max: numOrNull(h.max, 1, 1000) || 10, at: stamp(h.at, Date.now()) }; })
+      .slice(-12);
+  }
+
+  /** Etiquetas de un tema (las de U.UNIT_TAGS, sin repetir). */
+  function cleanTags(list) {
+    if (!Array.isArray(list)) return [];
+    return U.UNIT_TAGS.map(function (t) { return t.id; }).filter(function (id) { return list.indexOf(id) > -1; });
+  }
+
   function cleanEvaluation(list) {
     if (!Array.isArray(list)) return [];
     const seen = new Set();
@@ -91,7 +106,8 @@ UOS.store = (function () {
         name: txt(c.name, 80).trim() || 'Bloque sin nombre',
         weight: numOrNull(c.weight, 0, 100),
         minGrade: numOrNull(c.minGrade, 0, 10),
-        grade: numOrNull(c.grade, 0, 10)
+        grade: numOrNull(c.grade, 0, 10),
+        log: cleanGradeLog(c.log)
       });
     });
     return out;
@@ -220,6 +236,8 @@ UOS.store = (function () {
         color: pick(r.color, U.SUBJECT_COLORS, 'indigo'),
         credits: numOrNull(r.credits, 0, 60),
         semester: pick(r.semester, U.SEMESTERS, ''),
+        level: pick(r.level, U.LEVELS, ''),                     // curso de la carrera (1.º, 2.º…)
+        targetGrade: numOrNull(r.targetGrade, 5, 10),          // la nota que quieres sacar (opcional)
         archived: !!r.archived,
         weeklyGoal: numOrNull(r.weeklyGoal, 1, 6000),          // minutos de estudio a la semana (objetivo propio)
         evaluation: cleanEvaluation(r.evaluation),
@@ -254,6 +272,7 @@ UOS.store = (function () {
           .map(function (h) { return { v: confOf(h.v), at: stamp(h.at, now) }; })
           .slice(-20) : [],
         mistakes: cleanMistakes(r.mistakes),
+        tags: cleanTags(r.tags),
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
       };
@@ -305,6 +324,7 @@ UOS.store = (function () {
         grade: numOrNull(r.grade, 0, 1000),
         maxGrade: numOrNull(r.maxGrade, 1, 1000) || 10,
         componentId: idOf(r.componentId) || null,
+        gradeLog: cleanGradeLog(r.gradeLog),
         group: !!r.group,
         members: r.group ? cleanMembers(r.members) : [],
         notes: txt(r.notes, 4000),
@@ -368,6 +388,7 @@ UOS.store = (function () {
         honors: grade != null && grade >= 9 && !!r.honors,
         year: U.academicYear(r.year),
         semester: pick(r.semester, U.SEMESTERS, ''),
+        level: pick(r.level, U.LEVELS, ''),
         type: pick(r.type, U.RECORD_TYPES, ''),
         call: pick(r.call, U.CALLS, ''),
         notes: txt(r.notes, 2000),
@@ -404,6 +425,26 @@ UOS.store = (function () {
     s.academicYear = txt(r.academicYear, 20).trim();
     s.degreeName = txt(r.degreeName, 120).trim();
     s.degreeCredits = numOrNull(r.degreeCredits, 1, 600);
+    s.creditsPerLevel = numOrNull(r.creditsPerLevel, 1, 120);      // créditos de cada curso de la carrera (60 si no se pone)
+    // Plan de matrícula del curso que viene: asignaturas que piensas matricular.
+    s.enrolPlan = Array.isArray(r.enrolPlan) ? r.enrolPlan.filter(function (x) { return x && idOf(x.id) && txt(x.name, 160).trim(); }).slice(0, 120).map(function (x) {
+      return { id: idOf(x.id), plan: ['A', 'B', 'C'].indexOf(x.plan) > -1 ? x.plan : 'A', name: txt(x.name, 160).trim(), credits: numOrNull(x.credits, 0, 60), semester: pick(x.semester, U.SEMESTERS, ''),
+        level: pick(x.level, U.LEVELS, ''), subjectId: idOf(x.subjectId) || null };
+    }) : [];
+    // Hasta tres planes (A, B, C) con nombre propio; el elegido es el que sale en el mapa.
+    s.enrolPlanNames = {};
+    const pn = r.enrolPlanNames && typeof r.enrolPlanNames === 'object' ? r.enrolPlanNames : {};
+    ['A', 'B', 'C'].forEach(function (k) { const v = txt(pn[k], 40).trim(); if (v) s.enrolPlanNames[k] = v; });
+    s.enrolPlanActive = ['A', 'B', 'C'].indexOf(r.enrolPlanActive) > -1 ? r.enrolPlanActive : 'A';
+    // Notas de corte y requisitos (beca, máster, Erasmus…): media mínima y, si se pide, créditos mínimos.
+    s.requirements = Array.isArray(r.requirements) ? r.requirements.filter(function (x) { return x && idOf(x.id) && txt(x.name, 120).trim(); }).slice(0, 12).map(function (x) {
+      return { id: idOf(x.id), name: txt(x.name, 120).trim(), minAvg: numOrNull(x.minAvg, 0, 10), minCredits: numOrNull(x.minCredits, 0, 600),
+        deadline: U.isKey(x.deadline) ? x.deadline : '', note: txt(x.note, 400) };
+    }) : [];
+    // Créditos que pide el plan de estudios de cada carácter (los que pongas; el resto, sin poner).
+    s.creditsByType = {};
+    const cbt = r.creditsByType && typeof r.creditsByType === 'object' ? r.creditsByType : {};
+    U.RECORD_TYPES.forEach(function (t) { const v = t.id ? numOrNull(cbt[t.id], 0, 600) : null; if (v != null) s.creditsByType[t.id] = v; });
     // Plan de estudio: minutos libres de lunes a domingo (null = sin poner) y la estimación por tema.
     s.studyDays = Array.isArray(r.studyDays) && r.studyDays.length === 7
       ? r.studyDays.map(function (m) { return numOrNull(m, 0, 720) || 0; }) : null;
@@ -413,8 +454,17 @@ UOS.store = (function () {
     s.look = cleanLook(r.look);
     s.tabbar = cleanTabbar(r.tabbar);
     s.dash = cleanDash(r.dash);
+    // Filtro de la vista (este dispositivo): periodo y curso de la carrera.
+    const sc = r.scope && typeof r.scope === 'object' ? r.scope : {};
+    const cleanScope = function (x) { x = x && typeof x === 'object' ? x : {}; return { semester: pick(x.semester, U.SEMESTERS, ''), level: pick(x.level, U.LEVELS, '') }; };
+    s.scope = cleanScope(sc);
+    // El mismo filtro en todas las pantallas ('shared') o uno en cada una ('screen').
+    s.scopeMode = r.scopeMode === 'screen' ? 'screen' : 'shared';
+    s.scopes = {};
+    const scs = r.scopes && typeof r.scopes === 'object' ? r.scopes : {};
+    U.SCOPE_SCREENS.forEach(function (k) { if (scs[k]) s.scopes[k] = cleanScope(scs[k]); });
     s.seenVersion = txt(r.seenVersion, 20);
-    s.theme = ['auto', 'light', 'dark'].indexOf(r.theme) > -1 ? r.theme : 'auto';
+    s.theme = ['auto', 'light', 'dark', 'paper'].indexOf(r.theme) > -1 ? r.theme : 'auto';
     s.backupEveryDays = [0, 7, 14, 30].indexOf(r.backupEveryDays) > -1 ? r.backupEveryDays : 14;
     s.lastBackupAt = stamp(r.lastBackupAt, 0);
     s.pinnedFolds = Array.isArray(r.pinnedFolds)
@@ -427,7 +477,7 @@ UOS.store = (function () {
 
   /* Lo que se lleva al combinar. El tema y el aspecto (color, letra, barra del
      móvil, inicio), lo plegado, las fechas de copia y la versión vista son de cada dispositivo. */
-  const SHARED_SETTINGS = ['name', 'academicYear', 'degreeName', 'degreeCredits', 'studyDays', 'topicMinutes', 'backupEveryDays', 'targetAverage', 'pomodoro'];
+  const SHARED_SETTINGS = ['name', 'academicYear', 'degreeName', 'degreeCredits', 'creditsByType', 'creditsPerLevel', 'enrolPlan', 'enrolPlanNames', 'enrolPlanActive', 'requirements', 'studyDays', 'topicMinutes', 'backupEveryDays', 'targetAverage', 'pomodoro'];
 
   /* ── Registro de borrados ────────────────────────────────── */
 
@@ -641,6 +691,12 @@ UOS.store = (function () {
     const prev = data.id ? state.subjects.get(data.id) : null;
     const base = prev || { createdAt: now, order: nextOrder(state.subjects.values()) };
     const rec = CLEAN.subjects(Object.assign({}, base, data, { id: prev ? prev.id : U.uid(), updatedAt: now }));
+    if (prev) rec.evaluation.forEach(function (c) {
+      const old = prev.evaluation.find(function (x) { return x.id === c.id; });
+      if (!old) return;
+      c.log = old.log.slice();
+      if (old.grade != null && old.grade !== c.grade) c.log = c.log.concat([{ g: old.grade, max: 10, at: now }]).slice(-12);
+    });
     saveRaw('subjects', rec);
     // Bloques quitados del sistema de evaluación: sus evaluaciones se quedan, sin bloque.
     bySubject('assessments', rec.id).forEach(function (a) {
@@ -789,7 +845,7 @@ UOS.store = (function () {
   function saveUnit(data) {
     const prev = state.units.get(data.id);
     if (!prev) return null;
-    const rec = CLEAN.units(Object.assign({}, prev, { title: data.title }, { updatedAt: Date.now() }));
+    const rec = CLEAN.units(Object.assign({}, prev, { title: data.title != null ? data.title : prev.title, tags: data.tags || prev.tags }, { updatedAt: Date.now() }));
     return saveRaw('units', rec);
   }
 
@@ -1052,6 +1108,10 @@ UOS.store = (function () {
     const base = prev || { createdAt: now };
     const rec = CLEAN.assessments(Object.assign({}, base, data, { id: prev ? prev.id : U.uid(), updatedAt: now }));
     if (!rec || !state.subjects.has(rec.subjectId)) return null;
+    if (prev) {
+      rec.gradeLog = prev.gradeLog.slice();
+      if (prev.grade != null && (prev.grade !== rec.grade || prev.maxGrade !== rec.maxGrade)) rec.gradeLog = rec.gradeLog.concat([{ g: prev.grade, max: prev.maxGrade, at: now }]).slice(-12);
+    }
     rec.unitIds = rec.unitIds.filter(function (u) { return unitBelongs(u, rec.subjectId); });
     if (rec.componentId && !componentOk(state.subjects.get(rec.subjectId), rec.componentId)) rec.componentId = null;
     return saveRaw('assessments', rec);

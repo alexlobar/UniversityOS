@@ -186,7 +186,7 @@
     title: function () { return 'Inicio'; },
     render: function () {
       const st = S.settings();
-      const subjects = S.subjects({ archived: false });
+      const subjects = C.scopedSubjects();
       const today = U.todayKey();
       const head = ui.pageHead({
         eyebrow: el('p', { class: 'page-head__eyebrow', text: cap(U.fmtDate(today, { long: true })) + (st.academicYear ? ' · Curso ' + st.academicYear : '') }),
@@ -200,6 +200,9 @@
             : ui.button('Estudiar', { icon: 'stopwatch', kind: 'primary', onClick: function () { UOS.feature.study.openStart(); } })
         ] : null
       });
+      if (!subjects.length && S.subjects({ archived: false }).length) {
+        return el('div', { class: 'page' }, [head, UOS.feature.scope.bar(), el('div', { class: 'card' }, ui.empty({ icon: 'sliders', title: 'Ninguna asignatura con este filtro', text: 'Cambia el periodo o el curso, o pulsa «Ver todo».' }))]);
+      }
       if (!subjects.length) return el('div', { class: 'page' }, [head, onboarding()]);
 
       const units = [];
@@ -229,6 +232,7 @@
       // Cada tarjeta, en el orden elegido: en pantallas anchas va a su columna; en el móvil,
       // una debajo de otra en ese mismo orden (CSS order).
       const build = {
+        backup: backupCard,
         nextExam: function () { return nextExam ? nextExamCard(nextExam) : null; },
         today: function () { return UOS.feature.plan.todayCard(); },
         queue: function () { return queueCard(units.length > 0); },
@@ -252,6 +256,7 @@
 
       return el('div', { class: 'page dash' }, [
         head,
+        UOS.feature.scope.bar(),
         stats,
         el('div', { class: 'dash__grid' }, [
           el('div', { class: 'dash__col dash__col--main' }, main),
@@ -261,6 +266,27 @@
       ]);
     }
   };
+
+  /* ── Recordatorio de copia ───────────────────────────────── */
+
+  /** Sale solo cuando toca (Ajustes → Copias: cada 7, 14 o 30 días) y hasta que guardas una. */
+  function backupCard() {
+    const st = S.settings();
+    if (!st.backupEveryDays || !S.counts().subjects) return null;
+    const days = st.lastBackupAt ? Math.floor((Date.now() - st.lastBackupAt) / 86400000) : null;
+    if (days != null && days < st.backupEveryDays) return null;
+    return el('section', { class: 'card backup-nag' }, [
+      el('span', { class: 'backup-nag__icon' }, I.get('shield', 20)),
+      el('div', { class: 'backup-nag__text' }, [
+        el('strong', { text: days == null ? 'Aún no has guardado ninguna copia' : 'Hace ' + U.plural(days, 'día', 'días') + ' de tu última copia' }),
+        el('p', { class: 'small muted', text: 'Tus datos solo están en este dispositivo. Guarda una copia (en el móvil puedes mandarla a Drive) por si se borra el navegador o cambias de móvil.' })
+      ]),
+      el('div', { class: 'backup-nag__btns' }, [
+        ui.button('Guardar copia', { kind: 'primary', size: 'sm', icon: 'download', onClick: function () { UOS.feature.settings.saveCopy(); } }),
+        ui.link('#/ajustes', 'Cada ' + st.backupEveryDays + ' días · cambiar', 'small muted')
+      ])
+    ]);
+  }
 
   /* ── Personalizar el inicio ──────────────────────────────── */
 

@@ -27,13 +27,26 @@
     return (free || U.SUBJECT_COLORS[0]).id;
   }
 
+  /** Curso y periodo para una asignatura nueva: los del filtro puesto o, si no hay, los de la última creada. */
+  function newDefaults() {
+    const f = C.scope();
+    const last = S.subjects().slice().sort(function (a, b) { return b.createdAt - a.createdAt; })[0];
+    return {
+      level: f.level || (last ? last.level : ''),
+      semester: f.semester && f.semester !== 'anual' ? f.semester : f.semester || (last ? last.semester : '')
+    };
+  }
+
   function openForm(id) {
     const s = id ? S.subject(id) : null;
     const f = ui.form([
       { name: 'name', label: 'Nombre', required: true, placeholder: 'Ej. Cálculo II', autofocus: true, maxlength: 120 },
-      { name: 'code', label: 'Código', placeholder: 'Ej. 801234', width: 'third', maxlength: 40 },
+      { name: 'level', label: 'Curso', type: 'select', options: U.LEVELS, width: 'third', hint: 'De la carrera: 1.º, 2.º…' },
       { name: 'semester', label: 'Periodo', type: 'select', options: U.SEMESTERS, width: 'third' },
       { name: 'credits', label: 'Créditos ECTS', type: 'number', min: 0, max: 60, step: 0.5, width: 'third', inputmode: 'decimal' },
+      { name: 'code', label: 'Código', placeholder: 'Ej. 801234', width: 'half', maxlength: 40 },
+      { name: 'targetGrade', label: 'Nota objetivo', type: 'number', min: 5, max: 10, step: 0.1, width: 'half', inputmode: 'decimal',
+        hint: 'Opcional: la nota que quieres sacar.' },
       { name: 'goalHours', label: 'Objetivo de estudio a la semana (horas)', type: 'number', min: 0.5, max: 100, step: 0.5, inputmode: 'decimal',
         hint: 'Opcional. Se compara con lo que registras con el cronómetro o a mano.' },
       { name: 'color', label: 'Color', type: 'color' },
@@ -43,7 +56,7 @@
       { name: 'officeHours', label: 'Tutorías', placeholder: 'Ej. Martes 10:00–12:00, despacho 2.14', maxlength: 300 },
       { name: 'description', label: 'Descripción', type: 'textarea', rows: 3, maxlength: 4000,
         placeholder: 'De qué va, cómo se evalúa, enlaces al campus virtual…' }
-    ], s ? Object.assign({}, s, { goalHours: s.weeklyGoal != null ? s.weeklyGoal / 60 : null }) : { color: suggestColor() },
+    ], s ? Object.assign({}, s, { goalHours: s.weeklyGoal != null ? s.weeklyGoal / 60 : null }) : Object.assign({ color: suggestColor() }, newDefaults()),
     { onSubmit: function () { if (save()) m.close(true); } });
 
     function save() {
@@ -117,7 +130,7 @@
   /* ── Piezas compartidas ──────────────────────────────────── */
 
   function metaLine(s) {
-    return [s.code, s.semester ? U.nameOf(U.SEMESTERS, s.semester) : '', s.credits != null ? U.fmtNum(s.credits) + ' ECTS' : '']
+    return [s.level ? U.nameOf(U.LEVELS, s.level) : '', s.code, s.semester ? U.nameOf(U.SEMESTERS, s.semester) : '', s.credits != null ? U.fmtNum(s.credits) + ' ECTS' : '']
       .filter(Boolean).join(' · ');
   }
 
@@ -132,6 +145,28 @@
     }));
   }
 
+  /** Nota de la tarjeta: final o provisional, solo con lo calificado (nunca inventada). */
+  function gradeLine(s) {
+    const ev = C.evaluation(s.id);
+    if (!ev || ev.current == null) return null;
+    const fmt = function (n) { return U.fmtNum(n, 2); };
+    let tone, label, value;
+    if (ev.final != null) {
+      tone = ev.passed ? 'success' : 'danger';
+      label = ev.passed ? 'Aprobada' : 'Suspendida';
+      value = fmt(ev.final);
+    } else {
+      tone = ev.current >= 5 ? 'info' : 'warning';
+      label = ev.current >= 5 ? 'Va aprobando' : 'Por debajo de 5';
+      value = fmt(ev.current);
+    }
+    return el('div', { class: 'scard__grade' }, [
+      el('strong', { class: 'scard__gradeval', text: value }),
+      el('span', { class: 'scard__gradeinfo' }, [ui.badge(label, tone),
+        el('small', { class: 'muted', text: ev.final != null ? 'Nota final' : 'Provisional · ' + U.fmtNum(ev.gradedW, 0) + ' % calificado' })])
+    ]);
+  }
+
   function subjectCard(s) {
     const c = C.subjectProgress(s.id);
     const next = C.nextAssessment(s.id);
@@ -139,11 +174,13 @@
     return el('a', { class: 'scard', href: href(s.id), style: { '--c': hex } }, [
       el('div', { class: 'scard__head' }, [
         el('span', { class: 'scard__mark', text: (s.name.trim()[0] || '?').toUpperCase() }),
-        s.archived ? ui.badge('Archivada', 'neutral') : UOS.feature.course.badge(s)
+        el('span', { class: 'scard__badges' }, [s.archived ? ui.badge('Archivada', 'neutral') : UOS.feature.course.badge(s),
+          !s.archived && C.isBehind(s, C.scope().level) ? ui.badge('Pendiente de ' + U.nameOf(U.LEVELS, s.level).replace(' curso', ''), 'warning') : null])
       ]),
       el('h3', { class: 'scard__name', text: s.name }),
       el('p', { class: 'scard__meta', text: metaLine(s) || ' ' }),
       el('p', { class: 'scard__teacher' }, s.teacher ? [I.get('user', 13), el('span', { text: s.teacher })] : null),
+      gradeLine(s),
       el('div', { class: 'scard__progress' }, [
         ui.progressBar(c, { thin: true }),
         el('span', { class: 'scard__pct', text: c.total ? c.done + '/' + c.total + ' temas' : 'Sin temas' })
@@ -161,6 +198,75 @@
     ]);
   }
 
+  /* ── Filtro de la vista: periodo y curso ─────────────────────
+     Se guarda en este dispositivo y se aplica a la vez en el inicio, Asignaturas,
+     Evaluaciones, Calendario y Expediente. «1.er cuatrimestre» incluye las anuales. */
+
+  function scopeBar(o) {
+    o = o || {};
+    const f = C.scope();
+    const on = !!(f.semester || f.level);
+    const perScreen = S.settings().scopeMode === 'screen';
+    const pool = S.subjects({ archived: false }).concat(o.records ? S.records() : []);
+    if (!on && !pool.some(function (x) { return x.semester || x.level; })) return null;
+    const levels = U.LEVELS.filter(function (l) { return l.id && (l.id === f.level || pool.some(function (x) { return x.level === l.id; })); });
+    const set = C.setScope;
+    const sem = el('select', { class: 'input select input--sm', 'aria-label': 'Periodo', 'data-focus-key': 'scope-sem' },
+      [el('option', { value: '', text: 'Todo el año' })].concat(U.SEMESTERS.filter(function (x) { return x.id; }).map(function (x) {
+        return el('option', { value: x.id, text: x.id === 'anual' ? 'Solo anuales' : x.name });
+      })));
+    sem.value = f.semester;
+    sem.addEventListener('change', function () { set({ semester: sem.value }); });
+    const lev = levels.length ? el('select', { class: 'input select input--sm', 'aria-label': 'Curso', 'data-focus-key': 'scope-lev' },
+      [el('option', { value: '', text: 'Todos los cursos' })].concat(levels.map(function (x) { return el('option', { value: x.id, text: x.name }); }))) : null;
+    if (lev) { lev.value = f.level; lev.addEventListener('change', function () { set({ level: lev.value }); }); }
+    let hiddenN = 0;
+    if (on) hiddenN = S.subjects({ archived: false }).filter(function (s) { return !C.inScope(s); }).length;
+    return el('div', { class: 'scope' + (on ? ' is-on' : '') }, [
+      I.get('sliders', 14),
+      el('span', { class: 'scope__label', text: (on ? 'Viendo' : 'Ver') + (perScreen ? ' (esta pantalla)' : ''), title: perScreen ? 'Cada pantalla tiene su filtro. Cámbialo en Ajustes → Apariencia.' : 'El mismo filtro en todas las pantallas. Cámbialo en Ajustes → Apariencia.' }),
+      sem, lev,
+      on ? el('span', { class: 'scope__note small muted', text: hiddenN ? U.plural(hiddenN, 'asignatura oculta', 'asignaturas ocultas') : '' }) : null,
+      on ? ui.button('Ver todo', { size: 'sm', kind: 'ghost', icon: 'x', onClick: function () { set({ semester: '', level: '' }); } }) : null
+    ]);
+  }
+  UOS.feature.scope = { bar: scopeBar };
+
+  /* ── Curso y periodo de varias asignaturas a la vez ──────── */
+
+  function openBulk() {
+    const list = S.subjects({ archived: false });
+    if (!list.length) return;
+    const keep = { id: '*', name: 'No cambiar' };
+    const form = ui.form([
+      { name: 'ids', label: 'Asignaturas', type: 'checklist', options: list.map(function (s) {
+        return { id: s.id, name: s.name + ([s.level ? U.nameOf(U.LEVELS, s.level) : '', s.semester ? U.nameOf(U.SEMESTERS, s.semester) : ''].filter(Boolean).length
+          ? ' (' + [s.level ? U.nameOf(U.LEVELS, s.level) : '', s.semester ? U.nameOf(U.SEMESTERS, s.semester) : ''].filter(Boolean).join(', ') + ')' : ' (sin curso)') };
+      }), hint: 'Marca las que quieras cambiar.' },
+      { name: 'level', label: 'Curso', type: 'select', options: [keep].concat(U.LEVELS), width: 'half' },
+      { name: 'semester', label: 'Periodo', type: 'select', options: [keep].concat(U.SEMESTERS), width: 'half' }
+    ], { ids: list.filter(function (s) { return !s.level; }).map(function (s) { return s.id; }), level: '*', semester: '*' },
+    { onSubmit: function () { if (save()) m.close(true); } });
+    function save() {
+      const v = form.get();
+      if (!v.ids.length) { form.setError('ids', 'Marca al menos una.'); return false; }
+      if (v.level === '*' && v.semester === '*') { form.setError('level', 'Elige el curso, el periodo o los dos.'); return false; }
+      const before = v.ids.map(function (id) { return S.subject(id); }).filter(Boolean);
+      before.forEach(function (s) {
+        const patch = { id: s.id };
+        if (v.level !== '*') patch.level = v.level;
+        if (v.semester !== '*') patch.semester = v.semester;
+        S.saveSubject(patch);
+      });
+      ui.toast(U.plural(before.length, 'asignatura cambiada', 'asignaturas cambiadas'), { type: 'success', action: { label: 'Deshacer', onClick: function () {
+        before.forEach(function (s) { S.saveSubject({ id: s.id, level: s.level, semester: s.semester }); });
+      } } });
+      return true;
+    }
+    const m = ui.modal({ title: 'Curso y periodo de varias', size: 'sm', body: form.node,
+      actions: [{ spacer: true }, { label: 'Cancelar', kind: 'ghost' }, { label: 'Aplicar', kind: 'primary', primary: true, onClick: save }] });
+  }
+
   /* ── Lista ───────────────────────────────────────────────── */
 
   UOS.views.subjects = {
@@ -170,7 +276,8 @@
       const active = S.subjects({ archived: false });
       const archived = S.subjects({ archived: true });
       if (!archived.length) viewState.showArchived = false;
-      const list = viewState.showArchived ? archived : active;
+      const shown = active.filter(C.inScope);
+      const list = viewState.showArchived ? archived : shown;
       const credits = active.reduce(function (n, s) { return n + (s.credits || 0); }, 0);
 
       const head = ui.pageHead({
@@ -180,6 +287,7 @@
           : 'Todavía no hay asignaturas',
         actions: [
           active.length ? ui.button('Cerrar el curso', { icon: 'flag', title: 'Pasar las aprobadas al expediente y arrastrar las suspendidas', onClick: function () { UOS.feature.course.open(); } }) : null,
+          active.length > 1 ? ui.button('Curso y periodo', { icon: 'layers', title: 'Poner el curso y el periodo a varias asignaturas a la vez', onClick: openBulk }) : null,
           ui.link('#/expediente', [I.get('cap', 16), el('span', { text: 'Expediente' })], 'btn btn--secondary'),
           ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })
         ]
@@ -196,7 +304,9 @@
       })) : null;
 
       let body;
-      if (!list.length) {
+      if (!list.length && !viewState.showArchived && active.length) {
+        body = ui.empty({ icon: 'sliders', title: 'Ninguna asignatura con este filtro', text: 'Cambia el periodo o el curso de arriba, o pulsa «Ver todo».' });
+      } else if (!list.length) {
         body = ui.empty({
           icon: 'book',
           title: viewState.showArchived ? 'No hay asignaturas archivadas' : 'Empieza añadiendo tus asignaturas',
@@ -204,9 +314,22 @@
           actions: [ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
         });
       } else {
-        body = el('div', { class: 'scard-grid' }, list.map(subjectCard));
+        // Con asignaturas de varios cursos, agrupadas por curso.
+        const levels = Array.from(new Set(list.map(function (s) { return s.level; })));
+        if (levels.length > 1) {
+          levels.sort(function (a, b) { return (a || '9').localeCompare(b || '9'); });
+          body = el('div', { class: 'stack' }, levels.map(function (lv) {
+            const items = list.filter(function (s) { return s.level === lv; });
+            return el('section', { class: 'level-group', 'data-level': lv || '0' }, [
+              el('h2', { class: 'level-group__title' }, [el('span', { text: lv ? U.nameOf(U.LEVELS, lv) : 'Sin curso indicado' }),
+                el('span', { class: 'muted', text: String(items.length) })]),
+              el('div', { class: 'scard-grid' }, items.map(subjectCard))
+            ]);
+          }));
+        } else body = el('div', { class: 'scard-grid' }, list.map(subjectCard));
       }
-      return el('div', { class: 'page' }, [head, filter, body]);
+      return el('div', { class: 'page' }, [head, viewState.showArchived ? null : scopeBar(), filter, body,
+        viewState.showArchived ? null : UOS.feature.career.loadCard()]);
     }
   };
 

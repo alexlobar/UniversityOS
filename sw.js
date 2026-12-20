@@ -2,7 +2,7 @@
    La versión debe coincidir con VERSION en js/core/utils.js y data-build en index.html.
    Cambiar CACHE es lo que obliga al móvil a descargar la versión nueva. */
 const PREFIX = 'university-os-v';
-const CACHE = PREFIX + '1.8.0';
+const CACHE = PREFIX + '1.14.0';
 const ASSETS = [
   './', './index.html', './manifest.json', './icon.svg',
   './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
@@ -11,7 +11,7 @@ const ASSETS = [
   './js/core/utils.js', './js/core/icons.js', './js/core/db.js', './js/core/store.js',
   './js/core/calc.js', './js/core/zip.js', './js/core/extract.js', './js/core/ics.js', './js/core/ui.js', './js/core/router.js',
   './js/views/subjects.js', './js/views/topics.js', './js/views/documents.js',
-  './js/views/notes.js', './js/views/assessments.js', './js/views/grades.js', './js/views/transcript.js', './js/views/plan.js', './js/views/performance.js', './js/views/attendance.js', './js/views/course.js', './js/views/timetable.js', './js/views/changelog.js', './js/views/study.js', './js/views/calendar.js',
+  './js/views/notes.js', './js/views/assessments.js', './js/views/grades.js', './js/views/transcript.js', './js/views/plan.js', './js/views/performance.js', './js/views/attendance.js', './js/views/course.js', './js/views/timetable.js', './js/views/career.js', './js/views/changelog.js', './js/views/study.js', './js/views/calendar.js',
   './js/views/search.js', './js/views/dashboard.js', './js/views/settings.js',
   './js/app.js'
 ];

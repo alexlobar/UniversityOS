@@ -333,7 +333,7 @@
 
   /* ── Apartados ───────────────────────────────────────────── */
 
-  function themeName(t) { return t === 'light' ? 'Claro' : t === 'dark' ? 'Oscuro' : 'Automático'; }
+  function themeName(t) { return t === 'light' ? 'Claro' : t === 'dark' ? 'Oscuro' : t === 'paper' ? 'Papel' : 'Automático'; }
 
   const FOLDS = [
     {
@@ -358,7 +358,7 @@
       },
       body: function (st) {
         const look = function (patch) { S.updateSettings({ look: Object.assign({}, S.settings().look, patch) }); };
-        const theme = el('div', { class: 'theme-picker', role: 'radiogroup', 'aria-label': 'Tema' }, [['auto', 'monitor'], ['light', 'sun'], ['dark', 'moon']].map(function (x) {
+        const theme = el('div', { class: 'theme-picker', role: 'radiogroup', 'aria-label': 'Tema' }, [['auto', 'monitor'], ['light', 'sun'], ['paper', 'book'], ['dark', 'moon']].map(function (x) {
           const on = st.theme === x[0];
           return el('button', {
             type: 'button', role: 'radio', 'aria-checked': String(on), class: 'theme-picker__btn' + (on ? ' is-on' : ''), 'data-focus-key': 'theme-' + x[0],
@@ -400,6 +400,8 @@
           field('Color principal', accents, 'El de los botones, los enlaces y lo marcado. Los colores de las asignaturas no cambian.'),
           field('Tamaño de letra', seg('look-text', U.TEXT_SIZES, st.look.text, function (v) { look({ text: v }); })),
           field('Densidad', seg('look-density', U.DENSITIES, st.look.density, function (v) { look({ density: v }); }), 'Compacta: menos espacio entre tarjetas y filas, para ver más de un vistazo.'),
+          field('Filtro de periodo y curso', seg('scope-mode', [{ id: 'shared', name: 'El mismo en todas las pantallas' }, { id: 'screen', name: 'Uno en cada pantalla' }], st.scopeMode,
+            function (v) { S.updateSettings({ scopeMode: v }); }), 'Con «uno en cada pantalla», el inicio, Asignaturas, Evaluaciones, Calendario y Expediente recuerdan cada uno el suyo.'),
           field('Barra inferior del móvil', tabSelects, 'Elige los cuatro botones de abajo y su orden. Ajustes va siempre el último.'),
           field('Inicio', el('div', null, ui.button('Personalizar el inicio', { icon: 'home', onClick: function () { UOS.feature.dashboard.openCustomize(); } })),
             'Qué tarjetas salen en el inicio y en qué orden.'),
