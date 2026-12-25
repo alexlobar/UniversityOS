@@ -129,11 +129,6 @@
 
   /* ── Piezas compartidas ──────────────────────────────────── */
 
-  function metaLine(s) {
-    return [s.level ? U.nameOf(U.LEVELS, s.level) : '', s.code, s.semester ? U.nameOf(U.SEMESTERS, s.semester) : '', s.credits != null ? U.fmtNum(s.credits) + ' ECTS' : '']
-      .filter(Boolean).join(' · ');
-  }
-
   /** Leyenda de estados con recuentos. */
   function statusLegend(c) {
     return el('ul', { class: 'legend' }, U.UNIT_STATUS.slice().reverse().map(function (st) {
@@ -161,7 +156,7 @@
       value = fmt(ev.current);
     }
     return el('div', { class: 'scard__grade' }, [
-      el('strong', { class: 'scard__gradeval', text: value }),
+      ui.gradeTag(ev.final != null ? ev.final : ev.current, { text: value }),
       el('span', { class: 'scard__gradeinfo' }, [ui.badge(label, tone),
         el('small', { class: 'muted', text: ev.final != null ? 'Nota final' : 'Provisional · ' + U.fmtNum(ev.gradedW, 0) + ' % calificado' })])
     ]);
@@ -178,7 +173,7 @@
           !s.archived && C.isBehind(s, C.scope().level) ? ui.badge('Pendiente de ' + U.nameOf(U.LEVELS, s.level).replace(' curso', ''), 'warning') : null])
       ]),
       el('h3', { class: 'scard__name', text: s.name }),
-      el('p', { class: 'scard__meta', text: metaLine(s) || ' ' }),
+      ui.facts(s),
       el('p', { class: 'scard__teacher' }, s.teacher ? [I.get('user', 13), el('span', { text: s.teacher })] : null),
       gradeLine(s),
       el('div', { class: 'scard__progress' }, [
@@ -227,7 +222,7 @@
       el('span', { class: 'scope__label', text: (on ? 'Viendo' : 'Ver') + (perScreen ? ' (esta pantalla)' : ''), title: perScreen ? 'Cada pantalla tiene su filtro. Cámbialo en Ajustes → Apariencia.' : 'El mismo filtro en todas las pantallas. Cámbialo en Ajustes → Apariencia.' }),
       sem, lev,
       on ? el('span', { class: 'scope__note small muted', text: hiddenN ? U.plural(hiddenN, 'asignatura oculta', 'asignaturas ocultas') : '' }) : null,
-      on ? ui.button('Ver todo', { size: 'sm', kind: 'ghost', icon: 'x', onClick: function () { set({ semester: '', level: '' }); } }) : null
+      on ? ui.button('Ver todo', { size: 'sm', kind: 'ghost', icon: 'x', title: 'Quitar el filtro' + (hiddenN ? ' (' + U.plural(hiddenN, 'asignatura oculta', 'asignaturas ocultas') + ')' : ''), onClick: function () { set({ semester: '', level: '' }); } }) : null
     ]);
   }
   UOS.feature.scope = { bar: scopeBar };
@@ -267,6 +262,78 @@
       actions: [{ spacer: true }, { label: 'Cancelar', kind: 'ghost' }, { label: 'Aplicar', kind: 'primary', primary: true, onClick: save }] });
   }
 
+  /* ── Tabla ───────────────────────────────────────────────── */
+
+  let tableSort = { key: 'level', dir: 1 };
+  const SEM_ORDER = { '1C': 1, '2C': 2, anual: 3 };
+
+  /** Todas las asignaturas de un vistazo, ordenables por columnas. La nota, solo con lo calificado. */
+  function subjectsTable(list) {
+    const T = UOS.feature.tables;
+    const info = new Map(list.map(function (s) {
+      const ev = C.evaluation(s.id);
+      const n = ev ? (ev.final != null ? ev.final : ev.current) : null;
+      return [s.id, { n: n, final: !!ev && ev.final != null, ev: ev, c: C.subjectProgress(s.id), next: C.nextAssessment(s.id), k: C.kindGrades(s.id), att: C.attendance(s.id) }];
+    }));
+    const of = function (s) { return info.get(s.id); };
+    const dash = function () { return el('span', { class: 'muted', text: '—' }); };
+    const totalCredits = list.reduce(function (n, s) { return n + (s.credits || 0); }, 0);
+    // Trabajos, asistencia y examen: la media de cada parte. Salen solas en cuanto hay alguna nota.
+    const kindCol = function (k) {
+      return { key: k.id, label: k.short, long: k.name, num: true, off: !list.some(function (s) { const x = of(s).k[k.id]; return x.grade != null || x.comps.length; }),
+        val: function (s) { const g = of(s).k[k.id].grade; return g == null ? -1 : g; },
+        text: function (s) { const g = of(s).k[k.id].grade; return g == null ? '' : U.fmtNum(g, 2); },
+        cell: function (s) { const x = of(s).k[k.id]; return x.grade == null ? dash() : ui.gradeTag(x.grade, { title: k.name + ': ' + (x.comps.some(function (c) { return c.kept; }) ? 'media guardada de otro curso' : x.comps.some(function (c) { return c.fixed; }) ? 'media puesta a mano' : 'media de lo calificado') }); } };
+    };
+    const set = function (s, patch) { T.commit('subjects', 'subjects', s.id, function () { S.saveSubject(Object.assign({ id: s.id }, patch)); }); };
+    const kindEdit = function (k) {
+      return function (s) {
+        const x = of(s).k[k.id];
+        if (!x.comps.length) return ui.button('Poner', { size: 'sm', kind: 'ghost', title: 'Poner la media y el peso de ' + k.name.toLowerCase(), onClick: function () { UOS.feature.averages.open(s.id); } });
+        if (x.comps.length > 1) return el('span', { class: 'muted', title: 'Tiene varios bloques de este tipo: cámbialos en la pestaña Notas', text: x.grade == null ? '—' : U.fmtNum(x.grade, 2) });
+        const c = x.comps[0], auto = !c.direct;
+        return T.numberCell('subjects', k.id, s, { value: auto ? null : c.directGrade, min: 0, max: 10, label: k.name + ' de ' + s.name,
+          placeholder: auto && c.grade != null ? U.fmtNum(c.grade, 2) : '—',
+          title: auto ? 'Calculada con tus evaluaciones. Si escribes otra, cuenta la tuya.' : c.linked.length ? 'Puesta a mano. Bórrala para volver a calcularla.' : null,
+          save: function (v) {
+            set(s, { evaluation: S.subject(s.id).evaluation.map(function (b) { return b.id === c.id ? Object.assign({}, b, { grade: v, fixed: v != null, kept: v != null && b.kept }) : b; }) });
+          } });
+      };
+    };
+    const edit = {
+      credits: function (s) { return T.numberCell('subjects', 'credits', s, { value: s.credits, min: 0, max: 60, label: 'Créditos de ' + s.name, save: function (v) { set(s, { credits: v }); } }); },
+      level: function (s) { return T.selectCell('subjects', 'level', s, { value: s.level, options: T.LEVELS, label: 'Curso de ' + s.name, save: function (v) { set(s, { level: v }); } }); },
+      semester: function (s) { return T.selectCell('subjects', 'semester', s, { value: s.semester, options: T.SEMESTERS, label: 'Periodo de ' + s.name, save: function (v) { set(s, { semester: v }); } }); }
+    };
+    U.GRADE_KINDS.forEach(function (k) { edit[k.id] = kindEdit(k); });
+    return T.view({ key: 'subjects', edit: edit, table: {
+      key: 'st', rows: list, sort: tableSort, onSort: function (x) { tableSort = x; UOS.router.refresh(); },
+      name: function (s) { return s.name; }, onOpen: function (s) { UOS.router.go('asignaturas/' + encodeURIComponent(s.id)); },
+      cols: [
+        { key: 'name', label: 'Asignatura', cls: 'rtable__name', val: function (s) { return U.norm(s.name); },
+          cell: function (s) { return [ui.dot(U.colorHex(s.color)), el('span', { text: s.name }), s.code ? el('span', { class: 'rtable__code', text: s.code }) : null]; } },
+        { key: 'credits', label: 'ECTS', long: 'Créditos ECTS', num: true, val: function (s) { return s.credits == null ? -1 : s.credits; }, cell: function (s) { return s.credits != null ? U.fmtNum(s.credits, 1) : dash(); } },
+        { key: 'level', label: 'Curso', val: function (s) { return s.level ? Number(s.level) : 99; }, cell: function (s) { return ui.levelCell(s.level); } },
+        { key: 'semester', label: 'Cuatr.', long: 'Cuatrimestre', val: function (s) { return SEM_ORDER[s.semester] || 9; }, cell: function (s) { return s.semester ? ui.SEM_SHORT[s.semester] : dash(); } },
+        { key: 'units', label: 'Temas', long: 'Temas estudiados', num: true, text: function (s) { const c = of(s).c; return c.total ? c.done + ' de ' + c.total : ''; }, val: function (s) { const c = of(s).c; return c.total ? c.done / c.total : -1; },
+          cell: function (s) { const c = of(s).c; return c.total ? c.done + '/' + c.total : dash(); } },
+        { key: 'next', label: 'Próxima fecha', text: function (s) { const a = of(s).next; return a ? a.title + ' (' + a.date.split('-').reverse().join('/') + ')' : ''; }, val: function (s) { return of(s).next ? of(s).next.date : '9999'; },
+          cell: function (s) { const a = of(s).next; return a ? el('span', { class: U.daysFromToday(a.date) <= 7 ? 'is-soon' : null, title: a.title,
+            text: U.nameOf(U.ASSESSMENT_TYPES, a.type) + ' · ' + U.relDay(a.date).toLowerCase() }) : dash(); } },
+        { key: 'teacher', label: 'Profesorado', off: true, val: function (s) { return U.norm(s.teacher); }, cell: function (s) { return s.teacher || dash(); } },
+        { key: 'absences', label: 'Faltas', num: true, off: true, val: function (s) { return of(s).att.absences; },
+          cell: function (s) { const a = of(s).att; return a.limit != null ? a.counted + ' de ' + a.limit : a.absences ? String(a.absences) : dash(); } }
+      ].concat([{ key: 'calls', label: 'Conv.', long: 'Convocatorias gastadas', num: true, off: true, val: function (s) { const k = C.calls(s.id); return k ? k.used : -1; },
+        text: function (s) { const k = C.calls(s.id); return !k || (!k.used && k.unknown) ? '' : k.used + (k.max != null ? ' de ' + k.max : ''); },
+        cell: function (s) { const k = C.calls(s.id); return !k || (!k.used && k.unknown) ? dash() : el('span', { title: UOS.feature.repeat.callsText(k), text: k.used + (k.max != null ? ' de ' + k.max : '') }); } }], U.GRADE_KINDS.map(kindCol), [
+        { key: 'grade', label: 'Nota', num: true, keep: true, text: function (s) { return of(s).n == null ? '' : U.fmtNum(of(s).n, 2); }, val: function (s) { return of(s).n == null ? -1 : of(s).n; },
+          cell: function (s) { const x = of(s); return x.n == null ? dash() : [x.final ? null : el('small', { class: 'muted rtable__prov', text: 'prov.' }),
+            ui.gradeTag(x.n, { title: x.final ? 'Nota final' : 'Provisional: con el ' + U.fmtNum(x.ev.gradedW, 0) + ' % calificado' })]; } }
+      ]),
+      foot: { name: U.plural(list.length, 'asignatura', 'asignaturas'), credits: U.fmtNum(totalCredits, 1) }
+    } });
+  }
+
   /* ── Lista ───────────────────────────────────────────────── */
 
   UOS.views.subjects = {
@@ -285,23 +352,20 @@
         subtitle: active.length
           ? U.plural(active.length, 'asignatura activa', 'asignaturas activas') + (credits ? ' · ' + U.fmtNum(credits) + ' ECTS' : '')
           : 'Todavía no hay asignaturas',
-        actions: [
-          active.length ? ui.button('Cerrar el curso', { icon: 'flag', title: 'Pasar las aprobadas al expediente y arrastrar las suspendidas', onClick: function () { UOS.feature.course.open(); } }) : null,
-          active.length > 1 ? ui.button('Curso y periodo', { icon: 'layers', title: 'Poner el curso y el periodo a varias asignaturas a la vez', onClick: openBulk }) : null,
-          ui.link('#/expediente', [I.get('cap', 16), el('span', { text: 'Expediente' })], 'btn btn--secondary'),
-          ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })
-        ]
+        more: [
+          active.length ? { label: 'Cerrar el curso', icon: 'flag', onClick: function () { UOS.feature.course.open(); } } : null,
+          active.length > 1 ? { label: 'Curso y periodo de varias', icon: 'layers', onClick: openBulk } : null,
+          { label: 'Ver el expediente', icon: 'cap', onClick: function () { UOS.router.go('expediente'); } }
+        ],
+        actions: [ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
       });
 
-      const filter = archived.length ? el('div', { class: 'seg seg--tabs', role: 'tablist' }, [
-        [false, 'Activas', active.length], [true, 'Archivadas', archived.length]
-      ].map(function (x) {
-        return el('button', {
-          type: 'button', class: 'seg__btn' + (viewState.showArchived === x[0] ? ' is-on' : ''), role: 'tab',
-          'aria-selected': String(viewState.showArchived === x[0]),
-          on: { click: function () { viewState.showArchived = x[0]; UOS.router.refresh(); } }
-        }, [x[1], el('span', { class: 'seg__count', text: String(x[2]) })]);
-      })) : null;
+      const filter = archived.length ? ui.segTabs({ label: 'Activas o archivadas', key: 'subj', value: viewState.showArchived ? 'arch' : 'act',
+        list: [['act', 'Activas', active.length], ['arch', 'Archivadas', archived.length]],
+        onPick: function (v) { viewState.showArchived = v === 'arch'; UOS.router.refresh(); } }) : null;
+      const mode = S.settings().views.subjects;
+      const modes = active.length + archived.length > 1 ? ui.segTabs({ label: 'Vista', key: 'subjview', value: mode, list: [['cards', 'Tarjetas'], ['table', 'Tabla']],
+        onPick: function (v) { S.updateSettings({ views: Object.assign({}, S.settings().views, { subjects: v }) }); } }) : null;
 
       let body;
       if (!list.length && !viewState.showArchived && active.length) {
@@ -313,6 +377,8 @@
           text: 'Cada asignatura tiene sus temas, documentos, apuntes y evaluaciones.',
           actions: [ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
         });
+      } else if (mode === 'table') {
+        body = subjectsTable(list);
       } else {
         // Con asignaturas de varios cursos, agrupadas por curso.
         const levels = Array.from(new Set(list.map(function (s) { return s.level; })));
@@ -328,7 +394,8 @@
           }));
         } else body = el('div', { class: 'scard-grid' }, list.map(subjectCard));
       }
-      return el('div', { class: 'page' }, [head, viewState.showArchived ? null : scopeBar(), filter, body,
+      return el('div', { class: 'page' }, [head, viewState.showArchived ? null : scopeBar(),
+        filter || modes ? el('div', { class: 'view-bar' }, [filter, modes]) : null, body,
         viewState.showArchived ? null : UOS.feature.career.loadCard()]);
     }
   };
@@ -422,7 +489,7 @@
 
     return el('div', { class: 'overview' }, [
       el('div', { class: 'overview__main' }, [progress, UOS.feature.study.subjectCard(s), upcomingCard, description]),
-      el('div', { class: 'overview__side' }, [teacher, UOS.feature.attendance.card(s), UOS.feature.course.attemptsCard(s), materials, gradesCard])
+      el('div', { class: 'overview__side' }, [teacher, UOS.feature.attendance.card(s), UOS.feature.course.attemptsCard(s), UOS.feature.repeat.reuseCard(s), materials, gradesCard])
     ]);
   }
 
@@ -438,14 +505,14 @@
         temas: S.units(s.id).length, documentos: S.documents(s.id).length,
         apuntes: S.notes(s.id).length, evaluaciones: S.assessments(s.id).length
       };
-      const meta = metaLine(s);
 
+      const facts = ui.facts(s);
       const head = ui.pageHead({
         back: { href: '#/asignaturas', label: 'Asignaturas' },
         color: hex,
-        eyebrow: el('span', { class: 'page-head__eyebrow' }, [ui.dot(hex), el('span', { text: meta || 'Asignatura' }), s.archived ? ui.badge('Archivada') : UOS.feature.course.badge(s)]),
+        eyebrow: el('span', { class: 'page-head__eyebrow' }, [ui.dot(hex), el('span', { text: 'Asignatura' }), s.archived ? ui.badge('Archivada') : UOS.feature.course.badge(s)]),
         title: s.name,
-        subtitle: s.teacher ? [I.get('user', 14), el('span', { text: s.teacher })] : null,
+        subtitle: facts || s.teacher ? [facts, s.teacher ? el('span', { class: 'page-head__who' }, [I.get('user', 14), el('span', { text: s.teacher })]) : null] : null,
         actions: [
           s.archived ? null : ui.button('Estudiar', { icon: 'stopwatch', kind: 'primary', onClick: function () { UOS.feature.study.openStart({ subjectId: s.id }); } }),
           ui.button('Editar', { icon: 'edit', onClick: function () { openForm(s.id); } }),
@@ -455,6 +522,10 @@
               S.recordOf(s.id)
                 ? { label: 'Ver en el expediente', icon: 'cap', onClick: function () { UOS.router.go('expediente'); } }
                 : { label: 'Pasar al expediente', icon: 'cap', onClick: function () { UOS.feature.transcript.fromSubject(s.id); } },
+              { label: 'Medias de trabajos, asistencia y examen', icon: 'award', onClick: function () { UOS.feature.averages.open(s.id); } },
+              { label: 'Convocatorias gastadas', icon: 'flag', onClick: function () { UOS.feature.repeat.openCalls(s.id); } },
+              { label: 'Material del curso pasado', icon: 'folder', onClick: function () { UOS.feature.repeat.openReuse(s.id); } },
+              { label: 'La repito: añadir curso anterior', icon: 'refresh', onClick: function () { UOS.feature.averages.openAttempt(s.id); } },
               'sep',
               { label: s.archived ? 'Recuperar de archivadas' : 'Archivar', icon: 'archiveBox', onClick: function () { toggleArchive(s.id); } },
               'sep',
@@ -483,5 +554,5 @@
     }
   };
 
-  UOS.feature.subjects = { openForm, confirmDelete, toggleArchive, statusLegend, metaLine, discardGuard, suggestColor };
+  UOS.feature.subjects = { openForm, confirmDelete, toggleArchive, statusLegend, discardGuard, suggestColor };
 })();

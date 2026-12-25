@@ -66,11 +66,16 @@ UOS.calc = (function () {
     if (c.total) c.pct = c.done / c.total;
     return c;
   }
-  function subjectProgress(sid) { return unitCounts(S.units(sid)); }
+  /** Los temas que cuentan: todos menos los del curso pasado que ya no valen. */
+  function liveUnits(sid) {
+    const s = S.subject(sid);
+    return S.units(sid).filter(function (u) { return !s || s.reuse[u.id] !== 'old'; });
+  }
+  function subjectProgress(sid) { return unitCounts(liveUnits(sid)); }
 
   /** Temas que entran en una evaluación: los marcados o, si no se marcó ninguno, todo el temario. */
   function assessmentUnits(a) {
-    const all = S.units(a.subjectId);
+    const all = liveUnits(a.subjectId);
     if (!a.unitIds.length) return { units: all, whole: true };
     const set = new Set(a.unitIds);
     return { units: all.filter(function (u) { return set.has(u.id); }), whole: false };
@@ -130,7 +135,7 @@ UOS.calc = (function () {
     });
     if (out.length < max) {
       scopedSubjects().forEach(function (s) {
-        S.units(s.id).forEach(function (u) {
+        liveUnits(s.id).forEach(function (u) {
           if (DONE[u.status] || seen.has(u.id)) return;
           seen.add(u.id);
           out.push({ unit: u, assessment: null });
@@ -176,18 +181,15 @@ UOS.calc = (function () {
   const EPS = 1e-9;
   const r2 = function (n) { return Math.round(n * 100) / 100; };
 
-  function evaluation(sid) {
-    const s = S.subject(sid);
-    if (!s || !s.evaluation.length) return null;
-    const list = S.assessments(sid);
-    const comps = s.evaluation.map(function (c) {
+  /** Un bloque con sus evaluaciones. Con la media puesta a mano (fixed), sus evaluaciones no cuentan. */
+  function block(c, linked) {
       const w = c.weight || 0;
-      const linked = list.filter(function (a) { return a.componentId === c.id; });
+      const manual = !!c.fixed && c.grade != null;
       const graded = linked.filter(function (a) { return a.status === 'done' && a.grade != null; });
       const own = linked.length > 1 && linked.every(function (a) { return a.weight != null && a.weight > 0; });
       const tot = own ? linked.reduce(function (n, a) { return n + a.weight; }, 0) : linked.length;
       let gradedW = 0, sum = 0;
-      if (linked.length) {
+      if (linked.length && !manual) {
         graded.forEach(function (a) {
           const pw = w * (own ? a.weight : 1) / tot;
           gradedW += pw;
@@ -198,12 +200,15 @@ UOS.calc = (function () {
         sum = w * c.grade;
       }
       return {
-        id: c.id, name: c.name, weight: w, minGrade: c.minGrade, direct: !linked.length, directGrade: c.grade,
+        id: c.id, name: c.name, weight: w, minGrade: c.minGrade, direct: manual || !linked.length, directGrade: c.grade, fixed: manual, kept: !!c.kept,
         linked: linked, graded: graded.length, ownWeights: own,
         gradedW: gradedW, sum: sum, pendingW: Math.max(0, w - gradedW),
         grade: gradedW > EPS ? sum / gradedW : (w === 0 && c.grade != null ? c.grade : null)
       };
-    });
+  }
+
+  /** La nota de la asignatura a partir de sus bloques (los de block). */
+  function combine(comps) {
     const weightSum = comps.reduce(function (n, c) { return n + c.weight; }, 0);
     const gradedW = comps.reduce(function (n, c) { return n + c.gradedW; }, 0);
     const sum = comps.reduce(function (n, c) { return n + c.sum; }, 0);
@@ -211,16 +216,52 @@ UOS.calc = (function () {
       comps: comps, weightSum: weightSum, valid: Math.abs(weightSum - 100) < 0.01,
       gradedW: gradedW, points: sum / 100, current: gradedW > EPS ? sum / gradedW : null, sum: sum,
       pending: comps.filter(function (c) { return c.pendingW > EPS; }),
-      loose: list.filter(function (a) { return !a.componentId; }),
-      fails: comps.filter(function (c) { return c.pendingW <= EPS && c.minGrade != null && c.grade != null && c.grade < c.minGrade - EPS; }),
-      notes: s.evaluationNotes,
-      target: s.targetGrade                 // la nota que quieres (null = sin objetivo)
+      fails: comps.filter(function (c) { return c.pendingW <= EPS && c.minGrade != null && c.grade != null && c.grade < c.minGrade - EPS; })
     };
     if (res.valid && !res.pending.length) {
       res.final = sum / 100;
       res.passed = r2(res.final) >= PASS && !res.fails.length;
     }
     return res;
+  }
+
+  function evaluation(sid) {
+    const s = S.subject(sid);
+    if (!s || !s.evaluation.length) return null;
+    const list = S.assessments(sid);
+    return Object.assign(combine(s.evaluation.map(function (c) {
+      return block(c, list.filter(function (a) { return a.componentId === c.id; }));
+    })), {
+      loose: list.filter(function (a) { return !a.componentId; }),
+      notes: s.evaluationNotes,
+      target: s.targetGrade                 // la nota que quieres (null = sin objetivo)
+    });
+  }
+
+  /**
+   * Media de trabajos, asistencia y examen de una asignatura: { work, attendance, exam },
+   * cada una { grade, comps } (grade null si no hay nota). Con sistema de evaluación, la de
+   * sus bloques de ese tipo, ponderada por lo calificado; sin él, la de sus evaluaciones.
+   */
+  function kindGrades(sid) {
+    const ev = evaluation(sid);
+    const g = ev ? null : grades(sid);
+    const out = {};
+    U.GRADE_KINDS.forEach(function (k) {
+      if (ev) {
+        const comps = ev.comps.filter(function (c) { return U.gradeKind(c.name) === k.id; });
+        const w = comps.reduce(function (n, c) { return n + c.gradedW; }, 0);
+        const own = comps.filter(function (c) { return c.grade != null; });
+        out[k.id] = { comps: comps, grade: w > EPS ? comps.reduce(function (n, c) { return n + c.sum; }, 0) / w
+          : own.length ? own.reduce(function (n, c) { return n + c.grade; }, 0) / own.length : null };
+        return;
+      }
+      const items = !g || k.id === 'attendance' ? [] : g.items.filter(function (x) { return isExam(x.a) === (k.id === 'exam'); });
+      const byW = items.length > 0 && items.every(function (x) { return x.a.weight > 0; });
+      const tot = items.reduce(function (n, x) { return n + (byW ? x.a.weight : 1); }, 0);
+      out[k.id] = { comps: [], grade: tot ? items.reduce(function (n, x) { return n + x.g * (byW ? x.a.weight : 1); }, 0) / tot : null };
+    });
+    return out;
   }
 
   /** Nota que tendría el bloque si lo que le queda sacara h. */
@@ -263,6 +304,55 @@ UOS.calc = (function () {
     return { mode: 'need', comp: x, needs: needs, minNeed: minNeed, fails: fails };
   }
 
+  /** Nota que hace falta en lo que repites (la misma en todos los bloques repetidos) para llegar a target. */
+  function extraNeed(ev, keep, target) {
+    let K = 0, W = 0, floor = 0;
+    const kept = [], redo = [], broken = [];
+    ev.comps.forEach(function (c) {
+      if (keep.has(c.id) && c.grade != null) {
+        K += c.weight * c.grade; kept.push(c);
+        if (c.minGrade != null && c.grade < c.minGrade - 1e-9) broken.push(c);
+      } else {
+        W += c.weight; redo.push(c);
+        if (c.minGrade != null) floor = Math.max(floor, c.minGrade);
+      }
+    });
+    if (!W) return { kept: kept, redo: redo, broken: broken, none: true, final: K / 100 };
+    const raw = (target * 100 - K) / W;
+    const need = Math.max(raw, floor, 0);
+    return { kept: kept, redo: redo, broken: broken, need: need, atMin: floor > raw && floor > 0, possible: need <= 10 + 1e-9 && !broken.length };
+  }
+
+  /**
+   * Bloques con nota por debajo de su mínimo, de las asignaturas a la vista. closed: ya está todo
+   * calificado; si no, need es la nota que hace falta en lo que queda de ese bloque.
+   */
+  function belowMin() {
+    const out = [];
+    scopedSubjects().forEach(function (s) {
+      const ev = S.recordOf(s.id) ? null : evaluation(s.id);
+      if (ev) ev.comps.forEach(function (c) {
+        if (c.minGrade == null || c.grade == null || c.grade >= c.minGrade - EPS) return;
+        const closed = c.pendingW <= EPS;
+        const need = closed ? null : Math.ceil((c.minGrade * c.weight - c.sum) / c.pendingW * 100 - EPS) / 100;
+        out.push({ subject: s, comp: c, closed: closed, need: need, possible: !closed && need <= 10 + EPS });
+      });
+    });
+    return out.sort(function (a, b) { return a.possible - b.possible; });
+  }
+
+  /**
+   * Convocatorias gastadas de una asignatura, sumando lo que se ha indicado en cada curso.
+   * unknown: cursos sin indicar (entonces left es un máximo). null si no hay nada que contar.
+   */
+  function calls(sid) {
+    const s = S.subject(sid);
+    if (!s || (!s.attempts.length && !s.callsNow)) return null;
+    const used = s.attempts.reduce(function (n, a) { return n + (a.calls || 0); }, 0) + (s.callsNow || 0);
+    const max = S.settings().maxCalls;
+    return { used: used, unknown: s.attempts.filter(function (a) { return a.calls == null; }).length, max: max, left: max == null ? null : Math.max(0, max - used) };
+  }
+
   /** Para el inicio y el resumen: con sistema, la nota actual y, si solo queda un bloque, qué necesita para aprobar. */
   function gradeSummary(sid) {
     const ev = evaluation(sid);
@@ -292,7 +382,7 @@ UOS.calc = (function () {
       credits += r.credits || 0;
       if (r.recognized) recognized++;
       if (r.honors) honors++;
-      if (r.grade == null) return;
+      if (r.grade == null || r.recognized) return;
       sSum += r.grade; sN++;
       if (r.credits > 0) { wSum += r.grade * r.credits; wCred += r.credits; } else noCredits++;
     });
@@ -300,6 +390,12 @@ UOS.calc = (function () {
       count: list.length, credits: credits, recognized: recognized, honors: honors, graded: sN, noCredits: noCredits,
       avg: wCred > 0 ? wSum / wCred : null, simple: sN ? sSum / sN : null, wSum: wSum, wCred: wCred
     };
+  }
+
+  /** Media con la que acabarías sacando x de media en los créditos que quedan. t: transcript(). */
+  function finalAverage(t, x) {
+    if (!t.remaining) return t.avg;
+    return (t.wSum + x * t.remaining) / (t.wCred + t.remaining);
   }
 
   /**
@@ -467,7 +563,7 @@ UOS.calc = (function () {
     const limit = until || U.todayKey();
     const out = [];
     scopedSubjects().forEach(function (s) {
-      S.units(s.id).forEach(function (u) {
+      liveUnits(s.id).forEach(function (u) {
         const r = reviewInfo(u);
         if (r && r.due <= limit) out.push(r);
       });
@@ -583,7 +679,7 @@ UOS.calc = (function () {
     const out = [];
     scopedSubjects().forEach(function (s) {
       if (o.subjectId && s.id !== o.subjectId) return;
-      S.units(s.id).forEach(function (u) {
+      liveUnits(s.id).forEach(function (u) {
         const a = exams[u.id] || null;
         const days = a ? U.daysBetween(today, a.date) : null;
         const reasons = [];
@@ -611,7 +707,7 @@ UOS.calc = (function () {
   /** Por asignatura activa: temas autoevaluados, con confianza baja y errores sin resolver. */
   function selfAssessment() {
     return scopedSubjects().map(function (s) {
-      const list = S.units(s.id);
+      const list = liveUnits(s.id);
       const c = { subject: s, units: list.length, rated: 0, low: 0, levels: [0, 0, 0, 0, 0], open: 0, resolved: 0 };
       list.forEach(function (u) {
         if (u.confidence) { c.rated++; c.levels[u.confidence - 1]++; if (u.confidence <= LOW_CONF) c.low++; }
@@ -644,7 +740,7 @@ UOS.calc = (function () {
     reviewInfo, reviews, REVIEW_DAYS, weekGoals, plan,
     isExam, unitCounts, subjectProgress, assessmentUnits, coverage, upcoming, overdue, nextAssessment, studyQueue, grades,
     inScope, scopeOn, scopedSubjects, scope, setScope, isBehind,
-    evaluation, simulate, compGradeWith, gradeSummary, gradeLabel, transcript, targetAverage,
+    evaluation, block, combine, kindGrades, belowMin, calls, liveUnits, simulate, compGradeWith, gradeSummary, gradeLabel, transcript, targetAverage, finalAverage, extraNeed,
     attendance, attendanceAlerts,
     studyTotals, studyWeek
   };

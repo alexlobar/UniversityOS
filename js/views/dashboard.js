@@ -7,14 +7,6 @@
 
   const cap = function (t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; };
 
-  function stat(o) {
-    return el(o.href ? 'a' : 'div', { class: 'stat' + (o.tone ? ' stat--' + o.tone : ''), href: o.href || null }, [
-      el('div', { class: 'stat__top' }, [el('span', { class: 'stat__label', text: o.label }), el('span', { class: 'stat__icon' }, I.get(o.icon, 15))]),
-      el('div', { class: 'stat__value', text: String(o.value) }),
-      el('div', { class: 'stat__sub', text: o.sub })
-    ]);
-  }
-
   function onboarding() {
     const step = function (n, title, text, action) {
       return el('li', { class: 'onboard__step' }, [
@@ -147,7 +139,7 @@
             el('span', { class: 'grow__detail muted', text: x.g.detail }),
             x.g.need ? el('span', { class: 'grow__detail', text: x.g.need }) : null
           ]),
-          el('strong', { class: 'grow__avg' + (x.g.value < 5 ? ' is-low' : ''), text: U.fmtNum(x.g.value, 2) })
+          ui.gradeTag(x.g.value)
         ]);
       }))
     });
@@ -206,7 +198,7 @@
       if (!subjects.length) return el('div', { class: 'page' }, [head, onboarding()]);
 
       const units = [];
-      subjects.forEach(function (s) { units.push.apply(units, S.units(s.id)); });
+      subjects.forEach(function (s) { units.push.apply(units, C.liveUnits(s.id)); });
       const c = C.unitCounts(units);
       const credits = subjects.reduce(function (n, s) { return n + (s.credits || 0); }, 0);
       const exams30 = C.upcoming({ group: 'exam', days: 30 });
@@ -217,15 +209,15 @@
       const layout = dashLayout();
       const shown = function (id) { return !layout.some(function (c) { return c.id === id && c.hidden; }); };
       const stats = !shown('stats') ? null : el('div', { class: 'stats' }, [
-        stat({ label: 'Asignaturas', icon: 'book', href: '#/asignaturas', value: subjects.length,
+        ui.stat({ label: 'Asignaturas', icon: 'book', href: '#/asignaturas', value: subjects.length,
           sub: credits ? U.fmtNum(credits) + ' ECTS en curso' : 'activas' }),
-        stat({ label: 'Exámenes · 30 días', icon: 'exam', href: '#/evaluaciones', value: exams30.length,
+        ui.stat({ label: 'Exámenes · 30 días', icon: 'exam', href: '#/evaluaciones', value: exams30.length,
           tone: exams30[0] && U.daysFromToday(exams30[0].date) <= 7 ? 'warning' : null,
           sub: exams30[0] ? 'El próximo ' + U.relDay(exams30[0].date).toLowerCase() : 'Ninguno a la vista' }),
-        stat({ label: 'Entregas pendientes', icon: 'flag', href: '#/evaluaciones', value: tasks.length + lateTasks.length,
+        ui.stat({ label: 'Entregas pendientes', icon: 'flag', href: '#/evaluaciones', value: tasks.length + lateTasks.length,
           tone: lateTasks.length ? 'danger' : null,
           sub: lateTasks.length ? U.plural(lateTasks.length, 'con fecha pasada', 'con fecha pasada') : tasks[0] ? 'La próxima ' + U.relDay(tasks[0].date).toLowerCase() : 'Todo al día' }),
-        stat({ label: 'Temas estudiados', icon: 'list', value: c.total ? U.pct(c.pct) : '—',
+        ui.stat({ label: 'Temas estudiados', icon: 'list', value: c.total ? U.pct(c.pct) : '—', bar: c.total ? c.done / c.total : null,
           sub: c.total ? c.done + ' de ' + c.total + ' · ' + c.pending + ' sin empezar' : 'Añade temas para medirlo' })
       ]);
 
@@ -240,6 +232,7 @@
         week: weekCard,
         progress: function () { return progressCard(subjects); },
         attendance: function () { return UOS.feature.attendance.dashCard(); },
+        mins: function () { return UOS.feature.grades.minsCard(); },
         weak: function () { return UOS.feature.performance.weakCard(); },
         goals: function () { return UOS.feature.plan.goalsCard(); },
         grades: function () { return gradesCard(subjects); }

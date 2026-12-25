@@ -100,6 +100,16 @@ UOS.db = (function () {
     return request(ensure().transaction(store).objectStore(store).get(key));
   }
 
+  /** Varias colecciones enteras y las claves de otra, leídas en el mismo instante: { nombre: lista }. */
+  function snapshot(stores, keysOf) {
+    const tx = ensure().transaction(stores.concat([keysOf]));
+    const out = {};
+    return Promise.all(stores.map(function (n) {
+      return request(tx.objectStore(n).getAll()).then(function (list) { out[n] = list; });
+    }).concat([request(tx.objectStore(keysOf).getAllKeys()).then(function (keys) { out[keysOf] = keys; })]))
+      .then(function () { return out; });
+  }
+
   /**
    * Transacción de escritura sobre varias colecciones a la vez.
    * fn recibe { nombre: objectStore }. Se resuelve cuando todo se ha escrito
@@ -123,7 +133,7 @@ UOS.db = (function () {
 
   return {
     NAME, VERSION,
-    open, get, getAll, getAllKeys, run, put, del,
+    open, get, getAll, getAllKeys, snapshot, run, put, del,
     isOpen: function () { return !!db; },
     setHandlers: function (h) { onVersionChange = h.versionChange || null; onBlocked = h.blocked || null; }
   };

@@ -92,6 +92,10 @@ UOS.app = (function () {
         : 'No se ha podido guardar el último cambio (' + (e.message || e.name || 'error') + ').', { type: 'error' });
       return;
     }
+    if (type === 'remote') {           // otra pestaña ha guardado algo y ya se ha vuelto a leer
+      ui.applyTheme(S.settings().theme);
+      ui.noticeForms('Han cambiado datos en otra pestaña mientras tenías esto abierto. Si guardas, se queda lo que pone aquí; para ver lo nuevo, cierra y vuelve a abrir.');
+    }
     if (type === 'texts') return;      // texto sacado de un documento: no cambia nada de lo que se ve
     if (refreshQueued) return;
     refreshQueued = true;
@@ -204,6 +208,12 @@ UOS.app = (function () {
       ev.preventDefault();
       ui.toast('Para subir archivos, suéltalos en la pestaña Documentos de una asignatura.');
     });
+
+    // Con la app abierta en dos sitios: al volver a este, se mira si el otro ha guardado algo.
+    const check = function () { if (document.visibilityState === 'visible') S.checkTabs(); };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
 
     // La fecha de "hoy" cambia a medianoche: al volver a la app se repinta.
     let lastDay = U.todayKey();

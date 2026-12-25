@@ -2,16 +2,17 @@
    La versión debe coincidir con VERSION en js/core/utils.js y data-build en index.html.
    Cambiar CACHE es lo que obliga al móvil a descargar la versión nueva. */
 const PREFIX = 'university-os-v';
-const CACHE = PREFIX + '1.14.0';
+const CACHE = PREFIX + '1.18.0';
 const ASSETS = [
   './', './index.html', './manifest.json', './icon.svg',
   './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
-  './css/tokens.css', './css/base.css', './css/components.css', './css/views.css',
+  './css/tokens.css', './css/base.css', './css/components.css',
+  './css/comunes.css', './css/inicio.css', './css/asignaturas.css', './css/estudio.css', './css/calendario.css', './css/expediente.css', './css/ajustes.css',
   './js/boot-theme.js',
-  './js/core/utils.js', './js/core/icons.js', './js/core/db.js', './js/core/store.js',
+  './js/core/almacen.js', './js/core/utils.js', './js/core/icons.js', './js/core/db.js', './js/core/store.js',
   './js/core/calc.js', './js/core/zip.js', './js/core/extract.js', './js/core/ics.js', './js/core/ui.js', './js/core/router.js',
   './js/views/subjects.js', './js/views/topics.js', './js/views/documents.js',
-  './js/views/notes.js', './js/views/assessments.js', './js/views/grades.js', './js/views/transcript.js', './js/views/plan.js', './js/views/performance.js', './js/views/attendance.js', './js/views/course.js', './js/views/timetable.js', './js/views/career.js', './js/views/changelog.js', './js/views/study.js', './js/views/calendar.js',
+  './js/views/tables.js', './js/views/averages.js', './js/views/repeat.js', './js/views/notes.js', './js/views/assessments.js', './js/views/grades.js', './js/views/transcript.js', './js/views/plan.js', './js/views/performance.js', './js/views/attendance.js', './js/views/course.js', './js/views/timetable.js', './js/views/career.js', './js/views/changelog.js', './js/views/study.js', './js/views/calendar.js',
   './js/views/search.js', './js/views/dashboard.js', './js/views/settings.js',
   './js/app.js'
 ];
@@ -56,7 +57,14 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  event.respondWith(caches.match(req, { ignoreSearch: true }).then(function (cached) {
+  // Solo en la caché de esta app y por dirección exacta. Con ignoreSearch el navegador
+  // recorre la caché entera en cada archivo: con casi 50, abrir tardaba muchos segundos.
+  event.respondWith(caches.open(CACHE).then(function (c) {
+    return c.match(req).then(function (hit) {
+      const url = new URL(req.url);
+      return hit || (url.search ? c.match(url.origin + url.pathname) : undefined);
+    });
+  }).then(function (cached) {
     if (cached) return cached;
     return fetch(req).then(function (res) {
       if (res && res.status === 200 && res.type === 'basic' && res.headers.get('content-length') !== '0') {
@@ -65,7 +73,7 @@ self.addEventListener('fetch', function (event) {
       }
       return res;
     }).catch(function () {
-      if (req.mode === 'navigate') return caches.match('./index.html');
+      if (req.mode === 'navigate') return caches.open(CACHE).then(function (c) { return c.match('./index.html'); });
       throw new Error('Sin conexión');
     });
   }));

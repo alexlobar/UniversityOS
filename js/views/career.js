@@ -193,11 +193,9 @@
         el('div', null, ui.button('Tus estudios', { size: 'sm', icon: 'cap', onClick: function () { UOS.feature.transcript.openDegree(); } }))
       ]) });
     }
-    let w = 0, s = 0;
-    S.records().forEach(function (r) { if (!r.recognized && r.grade != null && r.credits) { w += r.credits; s += r.credits * r.grade; } });
-    const left = Math.max(0, t.total - t.credits);
+    const w = t.wCred, left = t.remaining;
     if (!left) return null;
-    const finalOf = function (x) { return (s + x * left) / (w + left); };
+    const finalOf = function (x) { return C.finalAverage(t, x); };
     let val = 7;
     const big = el('strong', { class: 'fsim__big' });
     const lab = el('span', { class: 'fsim__label' });

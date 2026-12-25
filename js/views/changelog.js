@@ -9,6 +9,58 @@
 
   const CHANGES = [
     {
+      version: '1.18.0', date: '2026-12-25', title: 'Aviso de espacio',
+      items: [
+        '**Aviso de espacio**: si lo que guardan tus apps en el navegador pasa del 70 % (y otra vez al 90 %), te lo dice al abrir.',
+        '**Espacio de todas tus apps** (Ajustes → Almacenamiento): cuánto ocupa cada una en los dos almacenes del navegador, el pequeño (localStorage) y el grande (IndexedDB).'
+      ]
+    },
+    {
+      version: '1.17.1', date: '2026-12-25', title: 'Arranque rápido y varias pestañas a la vez',
+      items: [
+        'Corregido: con la app ya instalada o guardada en el navegador, **abrir podía tardar muchos segundos**, con y sin conexión.',
+        'Corregido: con la app abierta en **dos pestañas o ventanas**, una podía guardar encima de lo que habías hecho en la otra. Ahora cada una ve al momento lo que cambias en las demás.',
+        'Si tienes una ficha a medias y cambian datos en otra pestaña, **te avisa antes de guardar**. Si escribes el mismo apunte en las dos, se guardan las dos versiones.'
+      ]
+    },
+    {
+      version: '1.17.0', date: '2026-12-24', title: 'Asignaturas que repites: convocatorias, mínimos y material',
+      items: [
+        '**Convocatorias gastadas**: en cada asignatura, cuántas llevas y cuántas te quedan. Pones una vez el máximo de tu universidad y las que gastaste cada curso; avisa cuando es la última. También al cerrar el curso y como columna de la tabla.',
+        '**Copiar el reparto de otra asignatura**: los mismos bloques, pesos y mínimos, en *Poner medias* y en el sistema de evaluación. Las notas no se copian.',
+        '**Por debajo del mínimo**: tarjeta en el inicio con las partes que no llegan al mínimo de la guía y qué necesitas en lo que queda. Solo sale si hay alguna.',
+        '**Material del curso pasado**: marca qué temas, documentos y apuntes te valen, cuáles hay que revisar y cuáles ya no. Los temas que ya no valen dejan de contar en el progreso, el plan y los repasos; no se borra nada.',
+        'En el móvil, el filtro de periodo y curso ocupa **una sola fila**.'
+      ]
+    },
+    {
+      version: '1.16.0', date: '2026-12-24', title: 'Medias a mano y tablas que se editan',
+      items: [
+        '**Medias de trabajos, asistencia a clase y examen**: en la pestaña Notas, **Poner medias**. Escribes la media de cada parte y lo que pesa, y ves al momento la nota que sale o lo que necesitas para aprobar. No hace falta dar de alta cada entrega.',
+        'La media que escribes **manda sobre la calculada** con tus evaluaciones; si la borras, se vuelve a calcular. La de asistencia puede salir de tus faltas con un botón.',
+        '**Asignaturas que repites**: *Más acciones → La repito* apunta un curso anterior con sus medias, su nota y sus faltas, aunque entonces no usaras la app. Luego puedes usar en este curso las que te guarden.',
+        '**Elegir columnas** en las tablas de Asignaturas, Evaluaciones y Expediente. Hay columnas nuevas: trabajos, asistencia, examen, faltas, profesorado, bloque, lugar y carácter.',
+        '**Copiar la tabla** para pegarla en Excel, con las columnas y el orden que estés viendo.',
+        '**Editar en la propia tabla**: créditos, curso, cuatrimestre, notas, fechas y pesos, sin abrir la ficha. Intro baja a la fila siguiente y se puede deshacer.',
+        '**Marcar varias evaluaciones** como hechas o pendientes a la vez.',
+        'Corregido: en el móvil las tablas no se podían deslizar y las últimas columnas quedaban cortadas.'
+      ]
+    },
+    {
+      version: '1.15.0', date: '2026-12-24', title: 'Un mismo formato en toda la app',
+      items: [
+        '**Mismas pastillas en todas partes**: créditos, curso (con su color), cuatrimestre y nota se ven igual en Asignaturas, Evaluaciones, el inicio y el expediente. Las notas llevan siempre el color de su calificación.',
+        '**Cabeceras más compactas**: el botón principal queda a la vista y lo demás pasa al menú **Más**. En el móvil, el título y los botones caben en una sola fila.',
+        '**Cifras más claras**: número grande, etiqueta pequeña y, donde tiene sentido, una barra (créditos, temas) o la comparación con el curso anterior (media).',
+        '**Vista de tabla** también en Asignaturas y en Evaluaciones, ordenable por columnas. Cada pantalla recuerda en este dispositivo la vista que elegiste.',
+        '**Letra y espacios unificados**: el tamaño de letra de Ajustes ahora cambia todos los textos (antes había unos cuantos que no crecían).',
+        '**Diagnóstico** (Ajustes → Almacenamiento): cuántos datos hay de cada tipo, cuánto ocupan y si hay algo dañado. Solo mira, no cambia nada.',
+        '**Recordatorio de copia** antes de importar o combinar: te dice de cuándo es la última y te deja hacerla en ese momento. La haces tú; la app no guarda ninguna por su cuenta.',
+        'Corregida la fecha de la versión en Ajustes, que seguía siendo la de la 1.8.0.',
+        'Por dentro: los estilos van en un archivo por pantalla y hay pruebas de los cálculos (medias, nota final, extraordinaria) que se pasan antes de publicar.'
+      ]
+    },
+    {
       version: '1.14.0', date: '2026-12-19', title: 'Tabla del expediente, varios planes y media final',
       items: [
         '**Vista de tabla** en el expediente (Por años · Tabla · Mapa): todas las asignaturas en una tabla compacta con ECTS, curso, cuatrimestre, año, convocatoria y nota; pulsa una columna para ordenar.',

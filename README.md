@@ -2,7 +2,7 @@
 
 Sistema operativo académico personal: tus asignaturas con sus temas, documentos (PDF, PowerPoint…), apuntes y evaluaciones, el tiempo que estudias, un calendario y un inicio que te dice qué viene, qué estudiar ahora y cómo vas. HTML, CSS y JavaScript vanilla: sin dependencias, sin build, offline, con los datos en **IndexedDB** de este navegador.
 
-**Versión documentada: 1.14.0** (19-12-2026) · base de datos versión **4** · copias con esquema **10**.
+***Versión documentada: 1.18.0** (25-12-2026) · base de datos versión **4** · copias con esquema **13**.
 
 Dentro de la app, *Ajustes → Privacidad y versión → Registro de cambios* (`#/novedades`) enseña esta misma lista, y al actualizarse avisa una vez de lo nuevo. Cada versión nueva añade su entrada arriba en `js/views/changelog.js`.
 
@@ -24,6 +24,12 @@ Dentro de la app, *Ajustes → Privacidad y versión → Registro de cambios* (`
 | 1.11.0 | **Nota objetivo** por asignatura, **curso de la carrera** en asignaturas y expediente, y **filtro por periodo y curso** en el inicio, Asignaturas, Evaluaciones, Calendario y Expediente |
 | 1.12.0 | **Curso y periodo de varias asignaturas a la vez**, **media por curso de la carrera**, **color por curso** y **filtro común o por pantalla** |
 | 1.13.0 | Nuevo formato del expediente (pastillas de créditos, curso y cuatrimestre; nota por calificación), progreso por curso, pendientes de cursos anteriores, **plan de matrícula**, carga por cuatrimestre, **pegar fechas de examen**, notas de corte, **mapa de la carrera** y resumen del cuatrimestre (js/views/career.js, esquema 11) |
+| 1.14.0 | Vista de tabla en el expediente, hasta tres planes de matrícula con comparación y simulador de la media final |
+| 1.15.0 | **Un mismo formato en toda la app** (pastillas, cabeceras con menú «Más», cifras con barra o comparación, letra y espacios unificados), **tabla en Asignaturas y Evaluaciones**, **diagnóstico** de los datos, **recordatorio de copia** antes de importar o combinar, estilos por pantalla y pruebas de los cálculos |
+| 1.16.0 | **Medias de trabajos, asistencia y examen** puestas a mano, **cursos anteriores** de las asignaturas que se repiten, y en las tablas: elegir columnas, copiar para Excel, editar y marcar varias evaluaciones (esquema 12) |
+| 1.17.0 | **Convocatorias** gastadas y las que quedan, copiar el reparto de otra asignatura, aviso de **mínimos** en el inicio, **material del curso pasado** y filtro del móvil en una fila (esquema 13) |
+| 1.17.1 | Corregidos el **arranque lento** con la app instalada y la pérdida de cambios con **varias pestañas** abiertas |
+| 1.18.0 | **Aviso de espacio** al 70 % y al 90 %, y desglose de lo que ocupa cada app en `localStorage` y en IndexedDB (`js/core/almacen.js`, común a todas las apps) |
 
 El análisis, la arquitectura, el esquema completo y el plan por fases están en [`ARQUITECTURA.md`](ARQUITECTURA.md). Sigue la estructura de `../Base-app-web.md`.
 
@@ -41,7 +47,9 @@ icon-maskable-512.png  Android, a sangre
 css/tokens.css         Colores, tipografía, radios y sombras de los dos temas
 css/base.css           Reset, utilidades y el armazón (barra lateral, barra inferior)
 css/components.css     Botones, formularios, tarjetas, modales, menús, avisos…
-css/views.css          Lo propio de cada pantalla
+css/comunes.css        Piezas de varias pantallas: cifras, pastillas, tablas, filtro, buscador
+css/inicio.css · asignaturas.css · estudio.css · calendario.css · expediente.css · ajustes.css
+                       Lo propio de cada pantalla (calendario.css lleva también las evaluaciones)
 js/boot-theme.js       Aplica el tema antes de pintar (sin destello blanco) y avisa si
                        la app no ha cargado entera (lista PARTS: al día con index.html)
 js/core/utils.js       Fechas locales, números, DOM (el), catálogos y LA VERSIÓN
@@ -53,7 +61,9 @@ js/core/zip.js         ZIP mínimo (escribe sin comprimir; lee también deflate)
 js/core/ics.js         Exportar fechas a .ics (RFC 5545)
 js/core/ui.js          Tema, avisos, modales, menús, formularios y piezas visuales
 js/core/router.js      Rutas por hash (#/asignaturas/:id/temas, #/calendario/semana…)
-js/views/*.js          Una vista por archivo: subjects, topics, documents, notes,
+js/views/*.js          Una vista por archivo: tables (herramientas de las tablas), averages
+                       (medias a mano y cursos anteriores), repeat (convocatorias y material
+                       del curso pasado), subjects, topics, documents, notes,
                        assessments, grades (pestaña Notas y calculadora),
                        transcript (expediente), plan (plan de estudio y repasos),
                        performance (rendimiento y gráfico de evolución),
@@ -61,6 +71,7 @@ js/views/*.js          Una vista por archivo: subjects, topics, documents, notes
                        study (cronómetro y sesiones), calendar,
                        search, dashboard, settings
 js/app.js              Arranque, barra lateral, instalación y avisos
+pruebas/               Pruebas de los cálculos: abre pruebas/index.html con doble clic
 ```
 
 Orden de carga = orden de dependencia: `utils → icons → db → store → calc → zip → ics → ui → router → vistas → app`. Son scripts clásicos (no módulos ES) para que funcione con doble clic sobre `index.html`; cada archivo cuelga lo suyo de `window.UOS`.
@@ -188,7 +199,12 @@ Las copias anteriores se siguen importando: las de la 1.0.0 (esquema 1) llegan s
 
 1. Cambia la versión en los **tres** sitios: `VERSION` y `BUILD_DATE` en `js/core/utils.js`, `CACHE` en `sw.js` y `data-build` en `index.html`. Si no coinciden, la app lo avisa al arrancar.
 2. Si añades un archivo, apúntalo también en `ASSETS` de `sw.js` (y, si es un script, en `PARTS` de `js/boot-theme.js`).
-3. Añade la fila a la tabla de versiones de arriba.
+3. Añade su entrada en `js/views/changelog.js` (con la misma fecha que `BUILD_DATE`) y la fila en la tabla de versiones de arriba. Después, **antes de subir nada**, pasa el comprobador, que avisa si un número no coincide, si falta un archivo en `sw.js` o si algún cálculo ha dejado de cuadrar:
+
+   ```powershell
+   & "$env:OneDrive\Escritorio\MiNeotex\Plantillas\Comprobar-version.ps1"
+   ```
+
 4. En el repositorio, *Add file → Upload files* y arrastra **el contenido** de esta carpeta (no la carpeta), en un solo commit titulado `vX.Y.Z`.
 5. A los 2-3 minutos, **comprueba la publicación** desde PowerShell en `Plantillas`:
 
@@ -201,7 +217,7 @@ Las copias anteriores se siguen importando: las de la 1.0.0 (esquema 1) llegan s
 
 **Qué pasó con la 1.1.0.** El repositorio tenía los 36 archivos completos y el despliegue de GitHub Pages figuraba como correcto, pero la web servía 19-21 archivos vacíos (0 bytes, cabecera `ETag "…-0"`). Cada servidor de su red daba una lista distinta, y la app se quedaba en blanco en el móvil. No fue la subida ni OneDrive. Desde la 1.1.1, si pasa, la app dice qué le falta en lugar de quedarse en blanco, y el modo sin conexión no se instala con archivos vacíos. Un commit nuevo hace que GitHub vuelva a publicar.
 
-El service worker solo borra las cachés que empiezan por `university-os-v`: el resto de apps de `alexlobar.github.io` comparten el almacén de cachés.
+El service worker solo borra las cachés que empiezan por `university-os-v`: el resto de apps de `alexlobar.github.io` comparten el almacén de cachés. Busca cada archivo por su dirección exacta y solo en su caché: con `ignoreSearch`, abrir la app instalada tardaba unas 15 veces más.
 
 ## Cómo ampliar
 

@@ -47,7 +47,7 @@
   function openEditor(sid) {
     const s = S.subject(sid);
     if (!s) return;
-    const direct = new Map(s.evaluation.map(function (c) { return [c.id, c.grade]; }));
+    const direct = new Map(s.evaluation.map(function (c) { return [c.id, c]; }));
     const list = el('div', { class: 'evedit__list' });
     const sumNode = el('p', { class: 'evedit__sum' });
     const error = el('p', { class: 'evedit__error', hidden: true, role: 'alert' });
@@ -105,6 +105,21 @@
     ]);
     if (!s.evaluation.length) pasteBox.open = true;
 
+    /** Bloques, pesos y mínimos de otra asignatura: los que se llaman igual se actualizan; los demás se añaden. */
+    function useScheme(src) {
+      Array.from(list.children).filter(function (n, i) { return isEmpty(read()[i]); }).map(function (n) { return n; }).forEach(function (n) { n.dataset.drop = '1'; });
+      Array.from(list.querySelectorAll('[data-drop]')).forEach(function (n) { n.remove(); });
+      src.evaluation.forEach(function (c) {
+        const i = read().findIndex(function (r) { return U.norm(r.name) === U.norm(c.name); });
+        const fresh = rowNode(Object.assign(blank(), { name: c.name, weight: c.weight, minGrade: c.minGrade }));
+        if (i < 0) { list.appendChild(fresh); return; }
+        const inp = list.children[i].querySelectorAll('input'), from = fresh.querySelectorAll('input');
+        inp[1].value = from[1].value; inp[2].value = from[2].value;
+      });
+      error.hidden = true;
+      update();
+    }
+
     const notes = el('textarea', { class: 'input textarea', rows: 3, maxlength: 2000,
       placeholder: 'Ej. Si no se llega al 4 en el examen, la nota final es la del examen. El trabajo no se recupera.' });
     notes.value = s.evaluationNotes || '';
@@ -117,6 +132,7 @@
         ui.button('Añadir bloque', { size: 'sm', icon: 'plus', onClick: function () {
           const n = rowNode(blank()); list.appendChild(n); n.querySelector('input').focus(); update();
         } }),
+        UOS.feature.averages.schemeButton(sid, useScheme),
         sumNode
       ]),
       error,
@@ -135,7 +151,7 @@
         if (!r.name) msg = 'Al bloque ' + (i + 1) + ' le falta el nombre.';
         else if (r.weight == null || !(r.weight >= 0 && r.weight <= 100)) msg = '«' + r.name + '»: el peso tiene que ir de 0 a 100 %.';
         else if (r.minGrade != null && !(r.minGrade >= 0 && r.minGrade <= 10)) msg = '«' + r.name + '»: la nota mínima tiene que ir de 0 a 10.';
-        else keep.push({ id: r.id, name: r.name, weight: r.weight, minGrade: r.minGrade, grade: direct.has(r.id) ? direct.get(r.id) : null });
+        else keep.push(Object.assign({ grade: null }, direct.get(r.id), { id: r.id, name: r.name, weight: r.weight, minGrade: r.minGrade }));
       });
       if (msg) { error.textContent = msg; error.hidden = false; return false; }
       const cur = S.subject(sid);
@@ -178,14 +194,14 @@
     if (!c) return;
     const form = ui.form([
       { name: 'grade', label: 'Nota (sobre 10)', type: 'number', min: 0, max: 10, step: 0.01, inputmode: 'decimal', autofocus: true,
-        hint: 'Para lo que no tiene examen ni entrega en la app, como la participación.' },
+        hint: c.fixed ? 'Puesta a mano: cuenta esta aunque el bloque tenga evaluaciones. Si la quitas, se calcula con ellas.' : 'Para lo que no tiene examen ni entrega en la app, como la participación.' },
       c.log.length ? { type: 'heading', label: 'Notas anteriores',
         hint: c.log.slice().reverse().map(function (h) { return fmt(h.g) + ' (cambiada ' + U.fmtStamp(h.at) + ')'; }).join(' · ') } : null
     ], { grade: c.grade }, { onSubmit: function () { if (save()) m.close(true); } });
     function setGrade(g) {
       const cur = S.subject(sid);
       if (!cur) return;
-      S.saveSubject({ id: sid, evaluation: cur.evaluation.map(function (x) { return x.id === cid ? Object.assign({}, x, { grade: g }) : x; }) });
+      S.saveSubject({ id: sid, evaluation: cur.evaluation.map(function (x) { return x.id === cid ? Object.assign({}, x, { grade: g, kept: x.kept && g === x.grade }) : x; }) });
     }
     function save() {
       if (!form.validate()) return false;
@@ -279,7 +295,7 @@
     if (ev.notes) {
       parts.push(el('div', { class: 'note-box' }, [el('strong', { text: 'Reglas de la guía' }), el('p', { class: 'prewrap', text: ev.notes })]));
     }
-    return ui.card({ title: 'Tu nota', icon: 'award', body: el('div', { class: 'stack stack--tight' }, parts) });
+    return ui.card({ title: 'Tu nota', icon: 'award', action: ui.button('Poner medias', { size: 'sm', kind: 'ghost', icon: 'edit', title: 'Medias de trabajos, asistencia y examen', onClick: function () { UOS.feature.averages.open(s.id); } }), body: el('div', { class: 'stack stack--tight' }, parts) });
   }
 
   function targetLabel(t, ev) {
@@ -357,24 +373,7 @@
 
   const extraKeep = {};     // por asignatura: bloques que te guardan (solo mientras la app está abierta)
 
-  /** Nota que hace falta en lo que repites (la misma en todos los bloques repetidos) para llegar a target. */
-  function extraNeed(ev, keep, target) {
-    let K = 0, W = 0, floor = 0;
-    const kept = [], redo = [], broken = [];
-    ev.comps.forEach(function (c) {
-      if (keep.has(c.id) && c.grade != null) {
-        K += c.weight * c.grade; kept.push(c);
-        if (c.minGrade != null && c.grade < c.minGrade - 1e-9) broken.push(c);
-      } else {
-        W += c.weight; redo.push(c);
-        if (c.minGrade != null) floor = Math.max(floor, c.minGrade);
-      }
-    });
-    if (!W) return { kept: kept, redo: redo, broken: broken, none: true, final: K / 100 };
-    const raw = (target * 100 - K) / W;
-    const need = Math.max(raw, floor, 0);
-    return { kept: kept, redo: redo, broken: broken, need: need, atMin: floor > raw && floor > 0, possible: need <= 10 + 1e-9 && !broken.length };
-  }
+  const extraNeed = C.extraNeed;
 
   function extraCard(s, ev) {
     if (ev.final == null || ev.passed) return null;
@@ -430,7 +429,10 @@
       const own = s.evaluation.find(function (x) { return x.id === c.id; });
       if (c.direct && own && own.log.length) meta.push('antes ' + own.log.slice(-3).map(function (h) { return fmt(h.g); }).join(' → '));
       if (!c.direct) meta.push(c.graded + ' de ' + c.linked.length + ' calificadas' + (c.ownWeights ? ' · con sus pesos' : ''));
+      else if (c.kept) meta.push('guardada de otro curso');
+      else if (c.fixed) meta.push('media puesta a mano');
       else meta.push('sin evaluaciones en la app');
+      if (c.fixed && c.linked.length) meta.push('no cuentan sus ' + U.plural(c.linked.length, 'evaluación', 'evaluaciones'));
       const low = c.grade != null && (c.grade < 5 || (c.minGrade != null && c.grade < c.minGrade));
       const side = c.direct
         ? ui.button(c.directGrade != null ? fmt(c.directGrade) : 'Poner nota', { size: 'sm', kind: c.directGrade != null ? 'ghost' : 'secondary',
@@ -464,14 +466,15 @@
       const g = C.grades(s.id);
       return el('div', { class: 'stack' }, [el('div', { class: 'card' }, ui.empty({
         icon: 'award', title: 'Sin sistema de evaluación',
-        text: 'Copia de la guía docente cómo se reparte la nota (examen, prácticas, trabajos…). Con eso verás la nota que llevas y qué te hace falta en el examen.' +
+        text: 'Pon la media de trabajos, asistencia y examen con lo que pesa cada una, o copia de la guía docente el reparto completo. Verás la nota que llevas y qué te hace falta en el examen.' +
           (g ? ' Mientras tanto, la media de tus ' + U.plural(g.count, 'nota', 'notas') + ' es ' + fmt(g.avg) + '.' : ''),
-        actions: [ui.button('Añadir sistema de evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openEditor(s.id); } })]
-      })), evo]);
+        actions: [ui.button('Poner medias', { kind: 'primary', icon: 'edit', onClick: function () { UOS.feature.averages.open(s.id); } }),
+          ui.button('Copiar de la guía docente', { icon: 'list', onClick: function () { openEditor(s.id); } })]
+      })), UOS.feature.course.attemptsCard(s), evo]);
     }
     return el('div', { class: 'overview' }, [
       el('div', { class: 'overview__main' }, [summaryCard(s, ev), extraCard(s, ev), evo, calcCard(s, ev)]),
-      el('div', { class: 'overview__side' }, [schemeCard(s, ev)])
+      el('div', { class: 'overview__side' }, [schemeCard(s, ev), UOS.feature.course.attemptsCard(s)])
     ]);
   }
 
@@ -496,5 +499,22 @@
     return { value: ev.current, detail: 'Llevas esto · ' + pct(ev.gradedW) + ' de la nota calificado', need: need };
   }
 
-  UOS.feature.grades = { renderTab, openEditor, openDirect, parseGuide, summary, extraNeed };
+  /** En el inicio: partes con nota por debajo del mínimo de la guía. null si no hay ninguna. */
+  function minsCard() {
+    const list = C.belowMin();
+    if (!list.length) return null;
+    return ui.card({
+      title: 'Por debajo del mínimo', icon: 'alert', meta: String(list.length), flush: true,
+      body: el('div', { class: 'rows' }, list.map(function (x) {
+        return el('a', { class: 'sjrow sjrow--wide', href: UOS.router.subjectHref(x.subject.id, 'notas') }, [
+          el('span', { class: 'sjrow__name' }, [ui.dot(U.colorHex(x.subject.color)), el('span', { text: x.subject.name })]),
+          el('span', { class: 'sjrow__meta' }, [
+            el('strong', { text: x.comp.name + ': ' + fmt(x.comp.grade) + ' de ' + fmt(x.comp.minGrade) }),
+            el('span', { class: x.possible ? null : 'is-low', text: x.closed ? ' · Esta parte ya está calificada: así no se aprueba' : x.possible ? ' · Necesitas un ' + fmt(x.need) + ' en lo que queda' : ' · Ya no llegas ni con un 10' })])
+        ]);
+      }))
+    });
+  }
+
+  UOS.feature.grades = { minsCard, renderTab, openEditor, openDirect, parseGuide, summary, extraNeed };
 })();

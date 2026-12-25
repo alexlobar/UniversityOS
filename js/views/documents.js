@@ -233,6 +233,7 @@
       { label: 'Descargar', icon: 'download', disabled: missing, onClick: function () { download(d.id); } },
       { label: 'Editar nombre, categoría y tema', icon: 'edit', onClick: function () { openEdit(d.id); } },
       { label: missing ? 'Volver a subir el archivo' : 'Reemplazar por otra versión', icon: 'upload', onClick: function () { replace(d.id); } },
+      UOS.feature.repeat.menuItem(d.subjectId, d.id),
       'sep',
       { label: 'Eliminar', icon: 'trash', danger: true, onClick: function () { remove(d.id); } }
     ]);
@@ -260,6 +261,7 @@
           o.compact ? '' : U.relTime(d.createdAt)
         ].filter(Boolean).join(' · ') })
       ]),
+      UOS.feature.repeat.badge(d.subjectId, d.id),
       missing ? ui.badge(o.compact ? 'Falta' : 'No está en este dispositivo', 'warning') : null,
       el('span', { class: 'drow__actions' }, [
         o.compact || missing ? null : ui.iconButton('download', 'Descargar', function () { download(d.id); }, { size: 'sm', className: 'hide-touch' }),

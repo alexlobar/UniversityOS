@@ -29,6 +29,7 @@
     ['js/core/utils.js', 'utils'], ['js/core/icons.js', 'icons'], ['js/core/db.js', 'db'],
     ['js/core/store.js', 'store'], ['js/core/calc.js', 'calc'], ['js/core/zip.js', 'zip'], ['js/core/extract.js', 'extract'],
     ['js/core/ics.js', 'ics'], ['js/core/ui.js', 'ui'], ['js/core/router.js', 'router'],
+    ['js/views/tables.js', 'feature.tables'], ['js/views/averages.js', 'feature.averages'], ['js/views/repeat.js', 'feature.repeat'], ['js/views/career.js', 'feature.career'],
     ['js/views/subjects.js', 'feature.subjects'], ['js/views/topics.js', 'feature.topics'],
     ['js/views/documents.js', 'feature.documents'], ['js/views/notes.js', 'feature.notes'],
     ['js/views/assessments.js', 'feature.assessments'], ['js/views/grades.js', 'feature.grades'],

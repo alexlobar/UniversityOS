@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es" data-build="1.14.0">
+<html lang="es" data-build="1.18.0">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,7 +18,13 @@
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/components.css">
-  <link rel="stylesheet" href="css/views.css">
+  <link rel="stylesheet" href="css/comunes.css">
+  <link rel="stylesheet" href="css/inicio.css">
+  <link rel="stylesheet" href="css/asignaturas.css">
+  <link rel="stylesheet" href="css/estudio.css">
+  <link rel="stylesheet" href="css/calendario.css">
+  <link rel="stylesheet" href="css/expediente.css">
+  <link rel="stylesheet" href="css/ajustes.css">
 </head>
 <body>
   <div class="app" id="app">
@@ -78,6 +84,7 @@
   <noscript><p class="startup-error">University OS necesita JavaScript activado.</p></noscript>
 
   <!-- Orden: utils → icons → db → store → calc → ui → router → vistas → app -->
+  <script src="js/core/almacen.js" data-app="University OS"></script>
   <script src="js/core/utils.js"></script>
   <script src="js/core/icons.js"></script>
   <script src="js/core/db.js"></script>
@@ -88,6 +95,9 @@
   <script src="js/core/ics.js"></script>
   <script src="js/core/ui.js"></script>
   <script src="js/core/router.js"></script>
+  <script src="js/views/tables.js"></script>
+  <script src="js/views/averages.js"></script>
+  <script src="js/views/repeat.js"></script>
   <script src="js/views/subjects.js"></script>
   <script src="js/views/topics.js"></script>
   <script src="js/views/documents.js"></script>

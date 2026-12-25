@@ -389,32 +389,8 @@
 
   /* ── Pantalla ────────────────────────────────────────────── */
 
-  function stat(label, icon, value, sub) {
-    return el('div', { class: 'stat' }, [
-      el('div', { class: 'stat__top' }, [el('span', { class: 'stat__label', text: label }), el('span', { class: 'stat__icon' }, I.get(icon, 15))]),
-      el('div', { class: 'stat__value', text: String(value) }),
-      el('div', { class: 'stat__sub', text: sub })
-    ]);
-  }
-
-  const SEM_SHORT = { '1C': '1.er cuatr.', '2C': '2.º cuatr.', anual: 'Anual' };
-  /** Banda de la nota: suspenso, aprobado, notable, sobresaliente o matrícula. */
-  function band(r) {
-    if (r.honors) return 'mh';
-    return r.grade >= 9 ? 'sb' : r.grade >= 7 ? 'nt' : r.grade >= 5 ? 'ap' : 'ss';
-  }
-
   function row(r) {
-    // Créditos, curso y cuatrimestre: cada dato en su pastilla, siempre en el mismo orden.
-    const fact = function (cls, icon, text, title, extra) {
-      return el('span', Object.assign({ class: 'rfact ' + cls, title: title }, extra || {}), [icon ? I.get(icon, 13) : el('i', { class: 'rfact__dot' }), el('span', { text: text })]);
-    };
-    const facts = el('span', { class: 'rrow__facts' }, [
-      fact('rfact--ects' + (r.credits == null ? ' is-missing' : ''), 'flag', r.credits != null ? f1(r.credits) + ' ECTS' : 'Sin créditos', 'Créditos'),
-      r.level ? fact('rfact--level', null, U.nameOf(U.LEVELS, r.level), 'Curso de la carrera', { 'data-level': r.level }) : fact('rfact--level is-missing', null, 'Sin curso', 'Curso de la carrera sin indicar', { 'data-level': '0' }),
-      r.semester ? fact('rfact--sem', 'calendar', SEM_SHORT[r.semester] || U.nameOf(U.SEMESTERS, r.semester), U.nameOf(U.SEMESTERS, r.semester)) : null,
-      r.code ? el('span', { class: 'rfact rfact--code', title: 'Código', text: r.code }) : null
-    ]);
+    const facts = ui.facts(r, { missing: true });
     // Convocatoria y carácter, bien visibles: etiqueta con texto (nunca solo color).
     const tags = el('span', { class: 'rrow__tags' }, [
       r.call === 'ord' ? ui.badge('Ordinaria', 'success') : r.call === 'extra' ? ui.badge('Extraordinaria', 'warning') : null,
@@ -424,8 +400,7 @@
     let side;
     if (r.recognized) side = ui.badge('Reconocida', 'neutral');
     else if (r.grade == null) side = el('span', { class: 'muted small', text: 'Sin nota' });
-    else side = el('span', { class: 'gpill gpill--' + band(r), title: 'Nota sobre 10' }, [el('strong', { class: 'gpill__num', text: f2(r.grade) }),
-      el('small', { class: 'gpill__label', text: r.honors ? 'Matrícula de honor' : C.gradeLabel(r.grade) })]);
+    else side = ui.gradePill(r.grade, r.honors);
     return el('button', { type: 'button', class: 'rrow' + (r.call === 'extra' ? ' rrow--extra' : ''), 'data-focus-key': 'rec-' + r.id, on: { click: function () { openForm(r.id); } } }, [
       el('span', { class: 'rrow__main' }, [el('span', { class: 'rrow__name', text: r.name }), tags.childNodes.length ? tags : null, facts]),
       side
@@ -478,66 +453,49 @@
   }
 
   let callFilter = 'all';
-  let listMode = 'list';          // 'list' (por años), 'table' (tabla compacta) o 'map' (mapa de la carrera)
   let tableSort = { key: 'year', dir: -1 };
 
   /** Vista compacta: una tabla con todas las asignaturas filtradas, ordenable por columnas. */
   function recordsTable(items) {
-    const LV = function (r) { return r.level ? Number(r.level) : 99; };
     const SEMO = { '1C': 1, '2C': 2, anual: 3 };
-    const COLS = [
-      { key: 'name', label: 'Asignatura', val: function (r) { return U.norm(r.name); } },
-      { key: 'credits', label: 'ECTS', num: true, val: function (r) { return r.credits == null ? -1 : r.credits; } },
-      { key: 'level', label: 'Curso', val: LV },
-      { key: 'semester', label: 'Cuatr.', val: function (r) { return SEMO[r.semester] || 9; } },
-      { key: 'year', label: 'Año', val: function (r) { return r.year || ''; } },
-      { key: 'call', label: 'Conv.', val: function (r) { return r.call || 'z'; } },
-      { key: 'grade', label: 'Nota', num: true, val: function (r) { return r.recognized ? -1 : r.grade == null ? -2 : r.grade + (r.honors ? 0.001 : 0); } }
-    ];
-    const col = COLS.find(function (c) { return c.key === tableSort.key; }) || COLS[4];
-    const list = items.slice().sort(function (a, b) {
-      const x = col.val(a), y = col.val(b);
-      if (x === y) return U.norm(a.name).localeCompare(U.norm(b.name));
-      return (x < y ? -1 : 1) * tableSort.dir;
-    });
-    const head = el('tr', null, COLS.map(function (c) {
-      const on = c.key === tableSort.key;
-      return el('th', { scope: 'col', class: c.num ? 'num' : null, 'aria-sort': on ? (tableSort.dir > 0 ? 'ascending' : 'descending') : 'none' },
-        el('button', { type: 'button', class: 'th-sort' + (on ? ' is-on' : ''), 'data-focus-key': 'ts-' + c.key, title: 'Ordenar por ' + c.label.toLowerCase(),
-          on: { click: function () { tableSort = on ? { key: c.key, dir: -tableSort.dir } : { key: c.key, dir: c.num || c.key === 'year' ? -1 : 1 }; UOS.router.refresh(); } } },
-          [c.label, el('span', { class: 'th-sort__arrow', 'aria-hidden': 'true', text: on ? (tableSort.dir > 0 ? '▲' : '▼') : '' })]));
-    }));
-    const body = list.map(function (r) {
-      const grade = r.recognized ? el('span', { class: 'muted small', text: 'Reconocida' }) : r.grade == null ? el('span', { class: 'muted small', text: '—' })
-        : el('span', { class: 'gtag gtag--' + band(r), title: r.honors ? 'Matrícula de honor' : C.gradeLabel(r.grade), text: f2(r.grade) + (r.honors ? ' ★' : '') });
-      const tr = el('tr', { class: 'rtable__row', tabindex: '0', 'data-focus-key': 'rt-' + r.id, title: 'Abrir ' + r.name }, [
-        el('td', { class: 'rtable__name' }, [el('span', { text: r.name }), r.code ? el('span', { class: 'rtable__code', text: r.code }) : null]),
-        el('td', { class: 'num', text: r.credits != null ? f1(r.credits) : '—' }),
-        el('td', null, r.level ? el('span', { class: 'rtable__lv', 'data-level': r.level }, [el('i'), el('span', { text: U.nameOf(U.LEVELS, r.level).replace(' curso', '') })]) : el('span', { class: 'muted', text: '—' })),
-        el('td', { text: r.semester ? SEM_SHORT[r.semester] : '—' }),
-        el('td', { class: 'muted', text: r.year || '—' }),
-        el('td', null, r.call === 'ord' ? el('span', { class: 'ctag ctag--ord', text: 'Ord.' }) : r.call === 'extra' ? el('span', { class: 'ctag ctag--extra', text: 'Extra.' }) : el('span', { class: 'muted', text: '—' })),
-        el('td', { class: 'num' }, grade)
-      ]);
-      tr.addEventListener('click', function () { openForm(r.id); });
-      tr.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') openForm(r.id); });
-      return tr;
-    });
-    const credits = items.reduce(function (n, r) { return n + (r.credits || 0); }, 0);
+    const dash = function () { return el('span', { class: 'muted', text: '—' }); };
     const avg = wAvg(items);
-    return el('section', { class: 'card card--flush' }, el('div', { class: 'table-wrap' }, el('table', { class: 'table rtable' }, [
-      el('thead', null, head),
-      el('tbody', null, body),
-      el('tfoot', null, el('tr', null, [
-        el('th', { scope: 'row', text: U.plural(items.length, 'asignatura', 'asignaturas') }),
-        el('td', { class: 'num', text: f1(credits) }),
-        el('td', { colspan: '4', class: 'muted small', text: 'Media ponderada' }),
-        el('td', { class: 'num' }, el('strong', { text: avg != null ? f2(avg) : '—' }))
-      ]))
-    ])));
+    const T = UOS.feature.tables;
+    const set = function (r, patch) { T.commit('transcript', 'records', r.id, function () { S.saveRecord(Object.assign({ id: r.id }, patch)); }); };
+    const pickCell = function (k, options, label) { return function (r) { return T.selectCell('transcript', k, r, { value: r[k], options: options, label: label + ' de ' + r.name, save: function (v) { const p = {}; p[k] = v; set(r, p); } }); }; };
+    const edit = {
+      credits: function (r) { return T.numberCell('transcript', 'credits', r, { value: r.credits, min: 0, max: 60, required: true, label: 'Créditos de ' + r.name, save: function (v) { set(r, { credits: v }); } }); },
+      level: pickCell('level', T.LEVELS, 'Curso'), semester: pickCell('semester', T.SEMESTERS, 'Periodo'),
+      type: pickCell('type', U.RECORD_TYPES, 'Carácter'), call: pickCell('call', U.CALLS, 'Convocatoria'),
+      grade: function (r) {
+        return r.recognized ? el('span', { class: 'muted small', text: 'Reconocida' })
+          : T.numberCell('transcript', 'grade', r, { value: r.grade, min: 5, max: 10, required: true, label: 'Nota de ' + r.name, save: function (v) { set(r, { grade: v }); } });
+      }
+    };
+    return T.view({ key: 'transcript', edit: edit, table: {
+      key: 'rt', rows: items, sort: tableSort, onSort: function (x) { tableSort = x; UOS.router.refresh(); },
+      name: function (r) { return r.name; }, onOpen: function (r) { openForm(r.id); },
+      cols: [
+        { key: 'name', label: 'Asignatura', cls: 'rtable__name', val: function (r) { return U.norm(r.name); },
+          cell: function (r) { return [el('span', { text: r.name }), r.code ? el('span', { class: 'rtable__code', text: r.code }) : null]; } },
+        { key: 'credits', label: 'ECTS', long: 'Créditos ECTS', num: true, val: function (r) { return r.credits == null ? -1 : r.credits; }, cell: function (r) { return r.credits != null ? f1(r.credits) : dash(); } },
+        { key: 'level', label: 'Curso', val: function (r) { return r.level ? Number(r.level) : 99; }, cell: function (r) { return ui.levelCell(r.level); } },
+        { key: 'semester', label: 'Cuatr.', long: 'Cuatrimestre', val: function (r) { return SEMO[r.semester] || 9; }, cell: function (r) { return r.semester ? ui.SEM_SHORT[r.semester] : dash(); } },
+        { key: 'year', label: 'Año', desc: true, val: function (r) { return r.year || ''; }, cell: function (r) { return el('span', { class: 'muted', text: r.year || '—' }); } },
+        { key: 'type', label: 'Carácter', off: true, val: function (r) { return r.type || 'z'; }, cell: function (r) { return r.type ? U.nameOf(U.RECORD_TYPES, r.type) : dash(); } },
+        { key: 'call', label: 'Conv.', long: 'Convocatoria', text: function (r) { return r.call ? U.nameOf(U.CALLS, r.call) : ''; }, val: function (r) { return r.call || 'z'; },
+          cell: function (r) { return r.call === 'ord' ? el('span', { class: 'ctag ctag--ord', text: 'Ord.' }) : r.call === 'extra' ? el('span', { class: 'ctag ctag--extra', text: 'Extra.' }) : dash(); } },
+        { key: 'grade', label: 'Nota', num: true, val: function (r) { return r.recognized ? -1 : r.grade == null ? -2 : r.grade + (r.honors ? 0.001 : 0); },
+          cell: function (r) { return r.recognized ? el('span', { class: 'muted small', text: 'Reconocida' }) : r.grade == null ? dash() : ui.gradeTag(r.grade, { honors: r.honors }); } }
+      ],
+      foot: {
+        name: U.plural(items.length, 'asignatura', 'asignaturas'),
+        credits: f1(items.reduce(function (n, r) { return n + (r.credits || 0); }, 0)),
+        grade: el('span', { title: 'Media ponderada por créditos' }, [el('small', { class: 'muted', text: 'Media ' }), el('strong', { text: avg != null ? f2(avg) : '—' })])
+      }
+    } });
   }
 
-  /** Créditos por carácter: los que llevas y, si pusiste los del plan, los que te faltan. */
   function typeCard(t) {
     if (!t.byType.length) {
       return ui.card({ title: 'Créditos por carácter', icon: 'layers', body: el('div', { class: 'stack stack--tight' }, [
@@ -715,6 +673,14 @@
     return out;
   }
 
+  /** Media del último curso con notas comparada con la del anterior (nada si no hay dos). */
+  function yearDelta(t) {
+    const ys = t.years.filter(function (y) { return y.year && y.avg != null; }).sort(function (a, b) { return a.year < b.year ? 1 : -1; });
+    if (ys.length < 2) return null;
+    const d = r2(ys[0].avg) - r2(ys[1].avg);
+    return { dir: Math.abs(d) < 0.005 ? 0 : d > 0 ? 1 : -1, text: f2(ys[0].avg) + ' en ' + ys[0].year + ' (' + (d > 0 ? '+' : d < 0 ? '−' : '') + f2(Math.abs(d)) + ')', before: f2(ys[1].avg) + ' en ' + ys[1].year };
+  }
+
   UOS.views.transcript = {
     nav: 'transcript',
     title: function () { return 'Expediente'; },
@@ -724,12 +690,12 @@
       const head = ui.pageHead({
         title: 'Expediente',
         subtitle: st.degreeName || 'Tus asignaturas aprobadas, de todos los cursos',
-        actions: [
-          S.subjects({ archived: false }).length ? ui.button('Cerrar el curso', { icon: 'flag', title: 'Pasar las aprobadas al expediente y arrastrar las suspendidas', onClick: function () { UOS.feature.course.open(); } }) : null,
-          ui.button('Tus estudios', { icon: 'cap', onClick: openDegree }),
-          ui.button('Pegar del expediente', { icon: 'list', onClick: openPaste }),
-          ui.button('Añadir asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })
-        ]
+        more: [
+          { label: 'Pegar del expediente', icon: 'list', onClick: openPaste },
+          { label: 'Tus estudios', icon: 'cap', onClick: openDegree },
+          S.subjects({ archived: false }).length ? { label: 'Cerrar el curso', icon: 'flag', onClick: function () { UOS.feature.course.open(); } } : null
+        ],
+        actions: [ui.button('Añadir asignatura', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
       });
       if (!t.count) {
         return el('div', { class: 'page' }, [head, UOS.feature.course.carriedCard(), ui.empty({
@@ -742,37 +708,34 @@
           ]
         })]);
       }
+      const delta = yearDelta(t);
       const stats = el('div', { class: 'stats' }, [
-        stat('Media del expediente', 'award', t.avg != null ? f2(t.avg) : '—', t.avg != null ? 'ponderada por créditos' : 'sin notas con créditos'),
-        stat('Créditos aprobados', 'flag', f1(t.credits), t.total ? 'de ' + f1(t.total) + ' ECTS' : 'ECTS'),
-        stat('Asignaturas', 'book', t.count, [t.honors ? U.plural(t.honors, 'matrícula de honor', 'matrículas de honor') : '',
-          t.recognized ? U.plural(t.recognized, 'reconocida', 'reconocidas') : ''].filter(Boolean).join(' · ') || 'aprobadas'),
+        ui.stat({ label: 'Media del expediente', icon: 'award', value: t.avg != null ? f2(t.avg) : '—', delta: delta,
+          sub: t.avg == null ? 'sin notas con créditos' : delta ? 'antes, ' + delta.before + ' · ponderada' : 'ponderada por créditos' }),
+        ui.stat({ label: 'Créditos aprobados', icon: 'flag', value: f1(t.credits), unit: 'ECTS', bar: t.total ? t.credits / t.total : null,
+          sub: t.total ? U.fmtNum(Math.min(100, t.credits / t.total * 100), 0) + ' % de ' + f1(t.total) : 'Pon los de tu carrera en «Tus estudios»' }),
+        ui.stat({ label: 'Asignaturas', icon: 'book', value: t.count, sub: [t.honors ? U.plural(t.honors, 'matrícula de honor', 'matrículas de honor') : '',
+          t.recognized ? U.plural(t.recognized, 'reconocida', 'reconocidas') : ''].filter(Boolean).join(' · ') || 'aprobadas' }),
         t.inProgress
-          ? stat('En curso', 'clock', f1(t.inProgress), 'ECTS en asignaturas activas')
-          : stat('Media sin ponderar', 'list', t.simple != null ? f2(t.simple) : '—', 'todas las notas cuentan igual')
+          ? ui.stat({ label: 'En curso', icon: 'clock', value: f1(t.inProgress), unit: 'ECTS', sub: 'en asignaturas activas' })
+          : ui.stat({ label: 'Media sin ponderar', icon: 'list', value: t.simple != null ? f2(t.simple) : '—', sub: 'todas las notas cuentan igual' })
       ]);
       // Filtro por convocatoria (solo si alguna tiene la convocatoria indicada)
       const anyCall = t.years.some(function (y) { return y.items.some(function (r) { return r.call; }); });
       if (!anyCall) callFilter = 'all';
       const counts = { all: 0, ord: 0, extra: 0 };
       t.years.forEach(function (y) { y.items.forEach(function (r) { counts.all++; if (counts[r.call] != null) counts[r.call]++; }); });
-      const filter = anyCall ? el('div', { class: 'seg seg--tabs', role: 'tablist', 'aria-label': 'Convocatoria' }, [
-        ['all', 'Todas'], ['ord', 'Ordinaria'], ['extra', 'Extraordinaria']
-      ].map(function (x) {
-        return el('button', {
-          type: 'button', class: 'seg__btn' + (callFilter === x[0] ? ' is-on' : ''), role: 'tab', 'aria-selected': String(callFilter === x[0]),
-          'data-focus-key': 'call-' + x[0], on: { click: function () { callFilter = x[0]; UOS.router.refresh(); } }
-        }, [x[1], el('span', { class: 'seg__count', text: String(counts[x[0]]) })]);
-      })) : null;
+      const filter = anyCall ? ui.segTabs({ label: 'Convocatoria', key: 'call', value: callFilter,
+        list: [['all', 'Todas', counts.all], ['ord', 'Ordinaria', counts.ord], ['extra', 'Extraordinaria', counts.extra]],
+        onPick: function (v) { callFilter = v; UOS.router.refresh(); } }) : null;
       const scoped = C.scopeOn();
       const years = callFilter === 'all' && !scoped ? t.years : t.years.map(function (y) {
         const items = y.items.filter(function (r) { return (callFilter === 'all' || r.call === callFilter) && C.inScope(r); });
         return Object.assign({}, y, { items: items, count: items.length, credits: items.reduce(function (a, r) { return a + (r.credits || 0); }, 0), avg: wAvg(items) });
       }).filter(function (y) { return y.items.length; });
-      const modeTabs = el('div', { class: 'seg seg--tabs', role: 'tablist', 'aria-label': 'Vista del expediente' }, [['list', 'Por años'], ['table', 'Tabla'], ['map', 'Mapa de la carrera']].map(function (x) {
-        return el('button', { type: 'button', class: 'seg__btn' + (listMode === x[0] ? ' is-on' : ''), role: 'tab', 'aria-selected': String(listMode === x[0]),
-          'data-focus-key': 'mode-' + x[0], on: { click: function () { listMode = x[0]; UOS.router.refresh(); } } }, x[1]);
-      }));
+      const listMode = st.views.transcript;
+      const modeTabs = ui.segTabs({ label: 'Vista del expediente', key: 'mode', value: listMode, list: [['list', 'Por años'], ['table', 'Tabla'], ['map', 'Mapa de la carrera']],
+        onPick: function (v) { S.updateSettings({ views: Object.assign({}, S.settings().views, { transcript: v }) }); } });
       if (listMode === 'map') {
         return el('div', { class: 'page' }, [head, stats, modeTabs, UOS.feature.career.careerMap()]);
       }

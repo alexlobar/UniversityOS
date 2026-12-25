@@ -5,6 +5,7 @@
   /* Tipografía: la del sistema (sin fuentes externas, por privacidad y offline) */
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --fs-2xs: 11px;
   --fs-xs: 11.5px;
   --fs-sm: 12.5px;
   --fs: 14px;
@@ -12,6 +13,11 @@
   --fs-lg: 17px;
   --fs-xl: 22px;
   --fs-2xl: 28px;
+  --fs-num-sm: 24px;    /* cifras dentro de una tarjeta */
+  --fs-num: 30px;       /* cifras principales */
+
+  /* Separación entre elementos: solo estos seis valores */
+  --g1: 4px; --g2: 6px; --g3: 8px; --g4: 12px; --g5: 16px; --g6: 20px;
 
   /* Espaciado y formas */
   --r-sm: 6px;
@@ -131,9 +137,9 @@
 [data-theme="dark"][data-accent="graphite"] { --accent: #575a63; --accent-hover: #676a74; --accent-soft: rgba(87, 90, 99, .18); --accent-fg: #c9ccd4; --ring: 0 0 0 3px rgba(87, 90, 99, .38); }
 
 /* ── Tamaño de letra (Ajustes → Apariencia) ─────────────────── */
-[data-text="small"] { --fs-xs: 11px; --fs-sm: 12px; --fs: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 25px; }
-[data-text="large"] { --fs-xs: 12.5px; --fs-sm: 13.5px; --fs: 15.5px; --fs-md: 16.5px; --fs-lg: 18.5px; --fs-xl: 24px; --fs-2xl: 30px; }
-[data-text="xlarge"] { --fs-xs: 13.5px; --fs-sm: 15px; --fs: 17px; --fs-md: 18px; --fs-lg: 20px; --fs-xl: 26px; --fs-2xl: 32px; }
+[data-text="small"] { --fs-2xs: 10.5px; --fs-num-sm: 22px; --fs-num: 27px; --fs-xs: 11px; --fs-sm: 12px; --fs: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 25px; }
+[data-text="large"] { --fs-2xs: 12px; --fs-num-sm: 26px; --fs-num: 33px; --fs-xs: 12.5px; --fs-sm: 13.5px; --fs: 15.5px; --fs-md: 16.5px; --fs-lg: 18.5px; --fs-xl: 24px; --fs-2xl: 30px; }
+[data-text="xlarge"] { --fs-2xs: 13px; --fs-num-sm: 28px; --fs-num: 36px; --fs-xs: 13.5px; --fs-sm: 15px; --fs: 17px; --fs-md: 18px; --fs-lg: 20px; --fs-xl: 26px; --fs-2xl: 32px; }
 @media (max-width: 860px) {
   [data-text="small"] { --fs: 14px; --fs-sm: 12.5px; --fs-xs: 11.5px; }
   [data-text="large"] { --fs: 16.5px; --fs-sm: 14px; --fs-xs: 13px; }

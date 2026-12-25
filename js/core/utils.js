@@ -9,8 +9,8 @@ UOS.utils = (function () {
   /* La versión va en tres sitios que deben coincidir: aquí, CACHE en sw.js y
      data-build en index.html. Cambiar CACHE es lo que obliga al móvil a
      descargar la versión nueva. */
-  const VERSION = '1.14.0';
-  const BUILD_DATE = '2026-12-17';
+  const VERSION = '1.18.0';
+  const BUILD_DATE = '2026-12-25';   // la misma que la de su entrada en changelog.js
   const CACHE_PREFIX = 'university-os-v';
   // Solo el tema y el aspecto van en localStorage: hay que leerlos antes de pintar.
   const THEME_KEY = 'universityOS.theme';
@@ -255,6 +255,26 @@ UOS.utils = (function () {
     { id: '1', name: '1.º curso' }, { id: '2', name: '2.º curso' }, { id: '3', name: '3.º curso' },
     { id: '4', name: '4.º curso' }, { id: '5', name: '5.º curso' }, { id: '6', name: '6.º curso' }
   ];
+  /* Las tres partes de la nota que se pueden poner con su media. El tipo de un bloque de la
+     guía sale de su nombre: «Prácticas» son trabajos; «Parcial 1», examen. */
+  const GRADE_KINDS = [
+    { id: 'work', name: 'Trabajos y entregas', short: 'Trabajos' },
+    { id: 'attendance', name: 'Asistencia a clase', short: 'Asistencia' },
+    { id: 'exam', name: 'Examen', short: 'Examen' }
+  ];
+  function gradeKind(name) {
+    const t = norm(name);
+    if (/asist/.test(t)) return 'attendance';
+    if (/exam|parcial|prueba|\btest/.test(t)) return 'exam';
+    if (/trabaj|entreg|practic|proyecto|informe|memoria|ejercicio|tarea|laborator|portafolio|seminario/.test(t)) return 'work';
+    return '';
+  }
+  // Al repetir: qué sirve del material del curso pasado.
+  const REUSE = [
+    { id: 'ok', name: 'Me vale', tone: 'success' },
+    { id: 'check', name: 'Revisar', tone: 'warning' },
+    { id: 'old', name: 'Ya no vale', tone: 'neutral' }
+  ];
   // Pantallas con filtro de periodo y curso (cuando cada una lleva el suyo).
   const SCOPE_SCREENS = ['dashboard', 'subjects', 'assessments', 'calendar', 'transcript'];
   const SEMESTERS = [
@@ -362,6 +382,7 @@ UOS.utils = (function () {
     { id: 'week', name: 'Estudio esta semana', col: 'main' },
     { id: 'progress', name: 'Progreso por asignatura', col: 'main' },
     { id: 'attendance', name: 'Asistencia', col: 'side' },
+    { id: 'mins', name: 'Por debajo del mínimo', col: 'side' },
     { id: 'weak', name: 'Puntos débiles', col: 'side' },
     { id: 'goals', name: 'Objetivo semanal', col: 'side' },
     { id: 'grades', name: 'Calificaciones', col: 'side' }
@@ -440,7 +461,7 @@ UOS.utils = (function () {
     fmtNum, fmtBytes, plural, pct, norm, fold, markText,
     el, append, clear, debounce,
     SUBJECT_COLORS, SEMESTERS, UNIT_STATUS, CONF_LEVELS, ASSESSMENT_TYPES, DOC_CATEGORIES, EVENT_KINDS, KIND_LABEL,
-    RECORD_TYPES, CALLS, UNIT_TAGS, LEVELS, SCOPE_SCREENS, academicYear, nextYear,
+    RECORD_TYPES, CALLS, UNIT_TAGS, LEVELS, GRADE_KINDS, gradeKind, REUSE, SCOPE_SCREENS, academicYear, nextYear,
     ACCENTS, TEXT_SIZES, DENSITIES, NAV_ITEMS, TABBAR_DEFAULT, DASH_CARDS, LOOK_KEY,
     byId, nameOf, colorHex, fileExt, fileKind, guessCategory
   };

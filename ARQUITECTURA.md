@@ -1,7 +1,7 @@
 # University OS — Análisis, arquitectura y plan por fases
 
 Documento de diseño del proyecto. Se actualiza al cerrar cada fase.
-Versión de la app documentada: **1.14.0 (tabla del expediente, varios planes de matrícula y media final)** · 17-12-2026. El historial de versiones está en el README y dentro de la app (`#/novedades`).
+Versión de la app documentada: ***1.18.0 (aviso de espacio)** · revisado el 25-12-2026. El historial de versiones está en `HISTORICO.md`, en el README y dentro de la app (`#/novedades`).
 
 ---
 
@@ -20,8 +20,8 @@ materiales y fechas en un mismo sitio, y una pantalla de inicio que dice
 - **No inventa nada.** Ningún indicador muestra un porcentaje de dominio que el
   usuario no haya declarado. Si no hay datos, la tarjeta no aparece o explica
   qué registrar. Las reglas de cálculo están en el apartado 8.
-- **No es multiusuario** (todavía). La arquitectura no lo impide, pero hoy no
-  hay servidor ni cuentas.
+- **No es multiusuario:** no hay servidor ni cuentas.
+- **No lleva IA ni contraseña.** Se valoraron y se descartaron (17-12-2026).
 
 ### Restricciones de partida
 
@@ -37,9 +37,11 @@ materiales y fechas en un mismo sitio, y una pantalla de inicio que dice
 | Riesgo | Mitigación |
 |---|---|
 | El navegador puede borrar los datos si le falta espacio | `navigator.storage.persist()` en cada arranque y al instalar; estado visible en Ajustes; recordatorio de copia. |
-| PC y móvil no se sincronizan | Copia de seguridad exportable/importable (Fase 1). Sincronización real: fase futura. |
-| La copia JSON no lleva los archivos (pueden ser gigas) | Los documentos importados sin archivo se marcan «no está en este dispositivo» con opción de volver a subirlo. Copia completa en ZIP: Fase 2. |
-| PowerPoint/Word no se pueden previsualizar sin librerías | Se dice claramente y se ofrece descargar/abrir con la app del sistema. PDF, imágenes, texto, audio y vídeo sí se ven dentro. |
+| PC y móvil no se sincronizan solos | Se pasa un archivo de uno a otro y se **combina** (1.6.0): Ajustes → *Móvil y ordenador*. |
+| La copia JSON no lleva los archivos (pueden ser gigas) | Los documentos importados sin archivo se marcan «no está en este dispositivo» con opción de volver a subirlo. La copia completa en `.zip` (1.1.0) sí los lleva. |
+| PowerPoint/Word no se pueden ver con su formato sin librerías | Se enseña solo su texto (1.6.0) y se ofrece descargarlos. PDF, imágenes, texto, audio y vídeo sí se ven dentro. |
+| Cualquiera que use el navegador ve los datos: no hay contraseña ni cifrado | Decisión del usuario. Depende del bloqueo del propio dispositivo. |
+| Todas las apps de `alexlobar.github.io` comparten origen: técnicamente, una podría leer la base de datos de otra | Cada app usa sus propios nombres de base y de claves. |
 
 ---
 
@@ -50,8 +52,7 @@ los entrega. Todo el estado vive en IndexedDB del navegador.
 
 ```
                  ┌──────────────────────────── navegador ────────────────────────────┐
- index.html ───▶ │  views/*  (dashboard, subjects, topics, documents, notes,          │
-                 │            assessments, settings)  — pantallas + acciones          │
+ index.html ───▶ │  views/*  (19 archivos, uno por área)  — pantallas + acciones      │
                  │      │ leen                         │ escriben (save/delete)       │
                  │      ▼                              ▼                              │
                  │  core/calc  (indicadores puros) ◀── core/store (estado en memoria, │
@@ -71,9 +72,12 @@ los entrega. Todo el estado vive en IndexedDB del navegador.
 | `core/db` | Abre IndexedDB, aplica migraciones por versión, transacciones | No sanea ni conoce la UI |
 | `core/store` | **Única capa que escribe datos.** Carga todo (menos los archivos) a memoria, sanea, mantiene la integridad referencial y emite eventos | No toca el DOM |
 | `core/calc` | Indicadores derivados (progreso, próximas fechas, cola de estudio, medias) | No escribe |
-| `core/ui` | Toasts, modales apilables, menús, constructor de formularios, componentes | Nunca escribe datos |
+| `core/zip` | Escribe y lee archivos `.zip` (copias completas y documentos de Office) | — |
+| `core/extract` | Saca el texto de Word, PowerPoint, Excel, OpenDocument y texto | No lee los PDF |
+| `core/ics` | Genera el archivo `.ics` para otros calendarios | — |
+| `core/ui` | Toasts, modales apilables, menús, constructor de formularios y las piezas comunes: cabecera (`pageHead`, con `more` para el menú «Más»), pastillas (`facts`, `pill`), notas (`gradePill`, `gradeTag`), cifras (`stat`), pestañas (`segTabs`) y tabla ordenable (`sortTable`) | Nunca escribe datos |
 | `core/router` | Rutas por hash, repintado agrupado, conserva el foco | — |
-| `views/*` | Una carpeta funcional por área: pinta su pantalla y orquesta sus acciones | No llaman a IndexedDB directamente |
+| `views/*` | Un archivo por área: pinta su pantalla y orquesta sus acciones. Registra pantallas en `UOS.views` y lo que usan otras vistas en `UOS.feature` | No llaman a IndexedDB directamente |
 | `app.js` | Arranque, shell (sidebar y barra inferior), PWA, avisos | — |
 
 ### Flujo de datos
@@ -88,6 +92,11 @@ los entrega. Todo el estado vive en IndexedDB del navegador.
    router guarda el foco por `data-focus-key` y lo devuelve tras repintar.
 4. Las subidas de archivos son la excepción: **se espera** a que IndexedDB
    confirme antes de mostrarlos, para no enseñar un documento que no se guardó.
+5. **Varias pestañas (1.17.1).** Cada escritura deja una marca (`meta`, clave `rev`) en su misma
+   transacción y avisa a las demás por `BroadcastChannel`. La que recibe el aviso vuelve a leer la base
+   entera y emite `remote`. Si el aviso no llega, la marca se compara al volver a la pestaña y en cada
+   escritura. Por eso **todo lo que escribe datos pasa por `write()`** (solo la caché `texts` va aparte).
+   Una ficha abierta enseña un aviso fijo; el editor de apuntes se pone al día o guarda las dos versiones.
 
 ### Seguridad y privacidad
 
@@ -97,19 +106,30 @@ los entrega. Todo el estado vive en IndexedDB del navegador.
   `blob:` para ver documentos, nada de `eval` ni recursos remotos.
 - El DOM se crea con `el()` y `textContent`; nunca `innerHTML` con datos.
 - Los documentos se abren como `blob:` locales y se revocan al cerrar.
-- Fase futura: contraseña opcional con cifrado (PBKDF2 + AES-GCM), como en Vida digital.
+- Sin contraseña ni cifrado: se descartó.
 
 ### Cómo crece
 
 - **Nueva pantalla:** un archivo en `views/`, registrado en `UOS.views` y una ruta en `router`.
 - **Nueva colección** (sesiones de estudio, eventos de calendario…): una
   migración `vN` en `core/db`, su saneado en `core/store` y sus indicadores en `core/calc`.
-- **IA (fase futura):** un módulo `core/ai` aislado, opcional, con la clave del
-  propio usuario y aviso explícito de qué texto se envía. El resto de la app no depende de él.
-
+- **Campo nuevo:** su valor por defecto y su saneado en `core/store`, y subir `SCHEMA` si va en las copias.
+- **Ajuste nuevo:** en `defaultSettings` y `cleanSettings`; en `SHARED_SETTINGS` solo si debe viajar al otro dispositivo.
+- **Archivo JS o CSS nuevo:** añadirlo a `index.html` **y** a la lista de `sw.js` (y, si es JS, a `PARTS` de `boot-theme.js`); si falta en `sw.js`, no funciona sin conexión.
+- **Créditos, curso, periodo o nota en una pantalla:** siempre con `ui.facts`, `ui.gradeTag` o `ui.gradePill`, nunca con un formato propio.
+- **Letra y separación:** solo con las variables de `tokens.css` (`--fs-*` y `--g1`…`--g6`). Un tamaño en píxeles no crece con *Tamaño de letra*.
+- **Cálculo nuevo o cambiado:** en `calc.js`, con su caso hecho a mano en `pruebas/calculos.js`.
+- **Versión nueva:** cambiarla en `utils.js` (`VERSION`), `sw.js` (`CACHE`) e `index.html` (`data-build`), y añadir su
+  entrada arriba en `views/changelog.js`, con la fecha de `BUILD_DATE`. `Plantillas\Comprobar-version.ps1` avisa si algo no cuadra.
 ---
 
 ## 3. Esquema de datos (IndexedDB `universityOS`, versión 4)
+
+La base de datos y las copias tienen numeraciones distintas: la base va por la **versión 4** y las copias por el
+**esquema 11** (`SCHEMA` en `store.js`). El esquema sube con cada campo nuevo, para que una app anterior rechace la
+copia en vez de importarla perdiendo datos.
+
+Todos los registros llevan `createdAt` y `updatedAt`, aunque no se repita en cada tabla.
 
 Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegundos (`Date.now()`).
 
@@ -125,6 +145,11 @@ Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegund
 | `color` | id de catálogo | `indigo`, `blue`, `teal`… (`utils.SUBJECT_COLORS`) |
 | `credits` | number \| null | ECTS |
 | `semester` | `''` \| `1C` \| `2C` \| `anual` | |
+| `level` | `''` \| `1`…`6` | curso de la carrera (1.11.0) |
+| `targetGrade` | number \| null | nota objetivo, de 5 a 10 (1.11.0) |
+| `weeklyGoal` | number \| null | objetivo de estudio, en minutos a la semana (1.4.0) |
+| `evaluation` | `[{ id, name, weight, minGrade, grade, log }]` | bloques de la guía docente (1.2.0, hasta 20). `grade` es la nota directa de un bloque sin evaluaciones; `log`, sus notas anteriores (1.10.0) |
+| `evaluationNotes` | string | reglas de la guía que la app no calcula |
 | `archived` | boolean | archivadas: fuera del inicio y la barra lateral |
 | `attendance` | `{ max, minPct, total, justifiedCount }` | límite de faltas (1.7.0): un número de faltas **o** un % mínimo sobre `total` clases (vacío: las clases de la asignatura en el calendario); si las justificadas cuentan |
 | `absences` | `[{ id, date, justified, note, at }]` | faltas apuntadas (hasta 400), ordenadas por día |
@@ -140,7 +165,11 @@ Fechas de calendario: `"AAAA-MM-DD"` en hora local. Marcas de tiempo: milisegund
 | `order` | number | orden en el temario |
 | `status` | `pending` \| `studying` \| `studied` \| `reviewed` | **lo declara el usuario** |
 | `statusAt` | number \| null | cuándo cambió por última vez |
-| `history` | `[{ s, at }]` (máx. 30) | historial de estados: base para el repaso espaciado (Fase 3) |
+| `history` | `[{ s, at }]` (máx. 30) | historial de estados: base del repaso espaciado |
+| `confidence`, `confidenceAt` | 1–5 \| null, number \| null | autoevaluación del usuario (1.5.0) |
+| `confidenceLog` | `[{ v, at }]` (máx. 20) | valores anteriores de la confianza |
+| `mistakes` | `[{ id, text, fix, source, resolved, resolvedAt, at }]` (máx. 100) | errores apuntados (1.5.0) |
+| `tags` | `sure` \| `hard` \| `review` (varias) | «Entra seguro», «Difícil», «Repasar» (1.10.0) |
 
 ### `documents` — metadatos de documentos (índice `subjectId`)
 
@@ -177,6 +206,9 @@ con su documento y con *Borrar todo*, y se carga aparte, después de arrancar.
 | `unitIds` | string[] | temas que entran; vacío = todo el temario |
 | `status` | `pending` \| `done` | |
 | `grade`, `maxGrade` | number \| null, number | nota obtenida (la introduce el usuario) sobre `maxGrade` (10 por defecto) |
+| `componentId` | string \| null | bloque de `subject.evaluation` al que pertenece (1.2.0) |
+| `group`, `members` | boolean, string[] | trabajo en grupo y sus integrantes (hasta 12) |
+| `gradeLog` | `[{ g, max, at }]` (máx. 12) | notas anteriores (1.10.0) |
 
 ### `sessions` — sesiones de estudio (índice `subjectId`, versión 2)
 
@@ -213,13 +245,45 @@ con su documento y con *Borrar todo*, y se carga aparte, después de arrancar.
 | `honors` | boolean | matrícula de honor (solo con nota ≥ 9) |
 | `year` | string | curso «2024-25» o vacío |
 | `semester` | `''` \| `1C` \| `2C` \| `anual` | |
+| `level` | `''` \| `1`…`6` | curso de la carrera (1.11.0); `year` es el año académico |
 | `type` | `''` \| `basic` \| `mandatory` \| `optional` \| `internship` \| `thesis` \| `other` | carácter |
 | `call` | `''` \| `ord` \| `extra` | convocatoria |
 
 ### `meta`
 
-`{ key: 'settings', value: { name, academicYear, degreeName, degreeCredits, studyDays, topicMinutes, theme, backupEveryDays, lastBackupAt, pinnedFolds, seenVersion, updatedAt, lastSyncAt, targetAverage, pomodoro: { on, work, rest, longRest }, look: { accent, text, density }, tabbar: [4 ids], dash: { order, hidden } } }`
-y, desde la versión 2, `{ key: 'timer', value: { subjectId, unitId, startedAt, pausedAt, pausedMs, pomo, breakUntil } | null }`:
+`{ key: 'settings', value: { … } }`, con dos clases de ajustes:
+
+**Compartidos** (`SHARED_SETTINGS`: viajan al combinar con otro dispositivo)
+
+| Campo | Notas |
+|---|---|
+| `name`, `academicYear`, `degreeName`, `degreeCredits` | perfil y carrera |
+| `creditsByType` | créditos que pide el plan de cada carácter (1.10.0) |
+| `creditsPerLevel` | créditos de cada curso; vacío = 60 (1.13.0) |
+| `enrolPlan` | `[{ id, plan, name, credits, semester, level, subjectId }]`: asignaturas de los planes de matrícula A, B y C (1.13.0; varios planes desde la 1.14.0). Hasta 40 por plan |
+| `enrolPlanNames`, `enrolPlanActive` | nombre de cada plan y cuál se usa (el del mapa) |
+| `requirements` | `[{ id, name, minAvg, minCredits, deadline, note }]`: notas de corte y requisitos (1.13.0, hasta 12) |
+| `studyDays`, `topicMinutes` | minutos libres de lunes a domingo y estimación por tema |
+| `maxCalls` | convocatorias por asignatura en tu universidad; vacío = sin indicar (1.17.0) |
+| `targetAverage` | media objetivo del expediente |
+| `pomodoro` | `{ on, work, rest, longRest }` |
+| `backupEveryDays` | cada cuánto se recuerda la copia: 0 (nunca), 7, 14 o 30 |
+
+**De cada dispositivo** (no viajan al combinar)
+
+| Campo | Notas |
+|---|---|
+| `theme` | `auto` \| `light` \| `dark` \| `paper` |
+| `look` | `{ accent, text, density }` |
+| `tabbar`, `dash` | 4 botones de la barra del móvil; `{ order, hidden }` de las tarjetas del inicio |
+| `scope`, `scopeMode`, `scopes` | filtro de periodo y curso: el común, si es `shared` o `screen`, y el de cada pantalla (1.11.0 y 1.12.0) |
+| `tableCols` | columnas elegidas en cada tabla: `{ subjects, assessments, transcript }`; sin elegir, las de siempre (1.16.0) |
+| `views` | vista elegida: `subjects` (`cards` \| `table`), `assessments` (`list` \| `table`) y `transcript` (`list` \| `table` \| `map`) (1.15.0) |
+| `pinnedFolds`, `seenVersion`, `lastBackupAt`, `lastSyncAt` | lo plegado, última versión vista y fechas de copia y de combinación |
+
+`updatedAt` es la fecha del último cambio en los compartidos.
+
+En el mismo almacén, desde la versión 2 de la base, está el cronómetro: `{ key: 'timer', value: { subjectId, unitId, startedAt, pausedAt, pausedMs, pomo, breakUntil } | null }`:
 el cronómetro guarda **marcas de tiempo**, no un contador, así que sigue siendo exacto
 aunque se recargue, se cierre la app o el móvil suspenda la pestaña. No va en las copias.
 Con el pomodoro (1.7.0), `pomo` guarda las duraciones elegidas al empezar y los bloques hechos; al cumplirse un bloque, el cronómetro se pausa **en el minuto exacto en que acabó** (aunque la app estuviera cerrada) y `breakUntil` marca el fin del descanso. Nunca sigue solo.
@@ -229,6 +293,18 @@ Va en las copias (`deleted`) para que al combinar no reaparezca lo que se borró
 un borrado lo quita de la lista. `settings.updatedAt` cambia solo cuando cambia algo compartido
 (perfil, carrera, plan, recordatorio de copias), no con el tema ni con las fechas de copia.
 
+Desde la 1.17.1, `{ key: 'rev', value }`: marca de la última escritura, para saber si otra pestaña ha guardado algo. No va en las copias.
+
+### `localStorage`
+
+Solo lo que hay que leer antes de pintar o es de poca importancia; nunca datos académicos:
+
+| Clave | Contenido |
+|---|---|
+| `universityOS.theme` | copia del tema, para que `boot-theme.js` lo aplique sin destello |
+| `universityOS.look` | copia de color, letra y densidad |
+| `universityOS.readSize` | tamaño de letra del modo lectura |
+
 ### Relaciones e integridad
 
 ```
@@ -236,12 +312,13 @@ subject 1──n units
 subject 1──n documents n──1 files
 subject 1──n notes
 subject 1──n assessments n──n units (unitIds)
-subject 1──n sessions, events (opcional)
+subject 1──n sessions
+subject 0..1──n events, records (opcional)
 units   1──n documents / notes / sessions (opcional)
 ```
 
 - Borrar una **asignatura** borra en una sola transacción sus temas, documentos
-  (y archivos), apuntes, evaluaciones, sesiones y eventos. Pide confirmación con el recuento.
+  (y archivos), apuntes, evaluaciones, sesiones y eventos. Sus líneas del expediente se conservan. Pide confirmación con el recuento.
 - Borrar un **tema** no borra sus documentos, apuntes ni sesiones: quedan «sin tema». Se puede deshacer.
 - Al cargar y al importar se repara la integridad (referencias a temas que no existen → `null`).
 - **Migraciones:** `db.js` tiene una función por versión (`v1`, `v2`…) que se
@@ -257,21 +334,46 @@ UniversityOS/
 ├── index.html            Shell: sidebar, barra inferior, contenedor de vistas
 ├── manifest.json · sw.js · icon.svg · icon-*.png
 ├── css/
-│   ├── tokens.css        Variables de diseño: colores (claro/oscuro), tipografía, radios
+│   ├── tokens.css        Variables de diseño: colores (claro/oscuro/papel), tipografía, radios
 │   ├── base.css          Reset, tipografía y layout del shell
 │   ├── components.css    Botones, tarjetas, formularios, modales, menús, toasts
-│   └── views.css         Estilos propios de cada pantalla
+│   ├── comunes.css       Piezas de varias pantallas: cifras, pastillas, tablas, filtro, buscador, densidad
+│   ├── inicio.css · asignaturas.css · estudio.css
+│   ├── calendario.css    Calendario y evaluaciones
+│   └── expediente.css · ajustes.css
 ├── js/
-│   ├── boot-theme.js     Aplica el tema antes de pintar (evita el destello)
+│   ├── boot-theme.js     Aplica el tema y el aspecto antes de pintar (evita el destello)
 │   ├── core/             utils, icons, db, store, calc, zip, extract, ics, ui, router
-│   ├── views/            dashboard, subjects, topics, documents, notes, assessments, settings
+│   ├── views/            22 archivos (tabla de abajo)
 │   └── app.js            Arranque
+├── pruebas/              Casos de los cálculos hechos a mano (index.html o en-node.js), con una base de datos de mentira
 ├── ARQUITECTURA.md       Este documento
+├── HISTORICO.md          Todos los cambios por versión
 └── README.md             Uso, publicación y decisiones
 ```
 
-Orden de carga: `utils → icons → db → store → calc → ui → router → views/* → app`.
+| Archivo de `views/` | Contenido |
+|---|---|
+| `dashboard` | Inicio |
+| `subjects` | Lista y ficha de asignaturas, barra del filtro, curso y periodo en bloque |
+| `tables` | Lo común de las tablas: columnas, copiar, editar en la celda y marcar varias |
+| `averages` | Medias de trabajos, asistencia y examen puestas a mano; cursos anteriores de una asignatura que se repite |
+| `repeat` | Convocatorias gastadas y material del curso pasado |
+| `topics` | Temas, etiquetas, confianza y errores |
+| `documents`, `notes` | Documentos con visor; apuntes y modo lectura |
+| `assessments` | Exámenes y entregas |
+| `grades` | Pestaña Notas: bloques, calculadora, nota objetivo y extraordinaria |
+| `transcript` | Expediente: por años, tabla, medias y créditos |
+| `career` | Planes de matrícula, requisitos, carga y resumen del cuatrimestre, pegar exámenes, mapa y media final |
+| `course` | Cerrar el curso y asignaturas arrastradas |
+| `attendance` | Asistencia y faltas |
+| `calendar`, `timetable` | Mes, semana y horario; pegar el horario |
+| `plan`, `performance` | Plan de estudio y repasos; puntos débiles y evolución |
+| `study` | Cronómetro, pomodoro, concentración y sesiones |
+| `search` | Buscador (Ctrl K) |
+| `settings`, `changelog` | Ajustes y copias; novedades |
 
+Orden de carga: `utils → icons → db → store → calc → zip → extract → ics → ui → router → views/* → app`.
 ---
 
 ## 5. Dependencias
@@ -293,22 +395,23 @@ como Stripe. Una acción principal por pantalla. Nada de botones decorativos.
 
 | Elemento | Decisión |
 |---|---|
-| Tema | Claro, oscuro o automático (del sistema). Variables en `tokens.css`. |
+| Tema | Claro, oscuro, papel (crema, con serifa) o automático (del sistema). Variables en `tokens.css`. |
 | Tipografía | Pila del sistema (Inter/Segoe UI/SF), 14 px en escritorio, 15 px en móvil, números tabulares |
-| Color | Neutros + un acento índigo. Cada asignatura tiene su color (punto, franja y tinte suave) |
+| Color | Neutros + un color principal a elegir entre 8 (índigo por defecto). Cada asignatura tiene su color, y cada curso de la carrera (1.º–6.º) el suyo |
+| Notas | Color por calificación: gris aprobado, azul notable, verde sobresaliente, principal con ★ matrícula de honor, rojo suspenso. Siempre con la cifra: nunca solo color |
 | Superficies | Tarjetas con borde de 1 px, radio 12 px, sombra mínima; el fondo no compite |
 | Movimiento | Entradas de 150–200 ms; se desactiva con `prefers-reduced-motion` |
 | Estados de tema | Iconos tipo Linear: círculo vacío → medio → check → check con anillo |
 
 ### Navegación
 
-- **Escritorio:** sidebar fija con Inicio, Asignaturas, Evaluaciones, la lista
-  de asignaturas activas (con su color) y Ajustes abajo.
-- **Móvil (< 860 px):** barra inferior con 4 destinos; la cabecera de cada pantalla hace de barra superior.
-- **Rutas:** `#/` inicio · `#/asignaturas` · `#/asignaturas/:id/:pestaña`
-  (`resumen`, `temas`, `documentos`, `apuntes`, `evaluaciones`) · `#/evaluaciones` · `#/ajustes`.
+- **Escritorio:** sidebar fija con Inicio, Asignaturas, Calendario, Evaluaciones, Plan de estudio, Rendimiento y
+  Expediente, el botón de estudiar, la lista de asignaturas activas (con su color) y Ajustes abajo.
+- **Móvil (< 860 px):** barra inferior con 4 botones a elegir en Ajustes, más Ajustes; la cabecera de cada pantalla hace de barra superior.
+- **Filtro de periodo y curso:** barra en Inicio, Asignaturas, Evaluaciones, Calendario y Expediente. Es común a todas o uno por pantalla.
+- **Rutas:** `#/` inicio · `#/asignaturas` · `#/asignaturas/:id/:pestaña` · `#/evaluaciones` · `#/expediente` ·
+  `#/calendario/:mes` · `#/calendario/semana/:día` · `#/plan` · `#/rendimiento` · `#/novedades` · `#/ajustes`.
   La pestaña va en la ruta: recargar o volver atrás deja donde estabas.
-
 ---
 
 ## 7. Fases y tareas
@@ -516,6 +619,83 @@ Decisiones:
 - **Los colores principales** se eligieron con contraste ≥ 4,5:1 (texto blanco sobre el color, y el color como texto sobre el fondo), en claro y en oscuro.
 - **Arrastrar no borra nada**: lo del curso anterior queda en el intento y en la lista de evaluaciones.
 
+### Formatos y expediente (v1.8.1 a v1.10.0) · hecho
+
+| Versión | Tarea | Dónde |
+|---|---|---|
+| 1.8.1 | Convocatoria y carácter en etiquetas; tarjeta *Por convocatoria* | `transcript` |
+| 1.9.0 | Nota con su estado en las tarjetas, cuenta atrás en evaluaciones, color de la asignatura en el calendario | varias vistas y sus estilos |
+| 1.10.0 | Calculadora de la extraordinaria, historial de notas | `grades`, `store` |
+| 1.10.0 | Evolución de la media y créditos por carácter | `transcript` |
+| 1.10.0 | Semana en horario, modo lectura, tema papel, etiquetas de temas, aviso de copia en el inicio | `calendar`, `notes`, `tokens.css`, `topics`, `dashboard` |
+
+### Cursos, filtro y carrera (v1.11.0 a v1.14.0) · hecho
+
+| Versión | Tarea | Dónde |
+|---|---|---|
+| 1.11.0 | Nota objetivo, curso de la carrera y filtro por periodo y curso | `grades`, `subjects`, `calc.inScope` |
+| 1.12.0 | Curso y periodo en bloque, media y color por curso, filtro común o por pantalla | `subjects`, `transcript`, `calc.setScope` |
+| 1.13.0 | Nuevo formato de las filas del expediente, progreso por curso y pendientes de cursos anteriores | `transcript`, `calc.isBehind` |
+| 1.13.0 | Plan de matrícula, requisitos, carga y resumen del cuatrimestre, pegar fechas de examen, mapa de la carrera | `career` |
+| 1.14.0 | Tabla del expediente ordenable, hasta tres planes con comparación y simulador de la media final | `transcript`, `career` |
+
+Decisiones:
+- **El filtro vive en `calc`**, no en cada pantalla: las que usan `scopedSubjects` o `inScope` lo siguen solas. Con
+  *uno por pantalla*, Plan de estudio y Rendimiento no se filtran.
+- **Las anuales salen en los dos cuatrimestres**, y en los planes sus créditos cuentan la mitad en cada uno.
+- **Las cifras del expediente son siempre globales**; el filtro solo afecta a la lista, y la pantalla lo dice.
+- **Planes y requisitos van en los ajustes**, no en un almacén propio: son listas cortas y así no hace falta migrar la base.
+- **Un plan no crea nada** hasta pulsar *Crear las asignaturas*.
+- **Lo pegado se revisa antes de guardarse**: fechas de examen, igual que el horario y el expediente.
+
+### Formato común, diagnóstico y pruebas (v1.15.0) · hecho
+
+| Tarea | Dónde |
+|---|---|
+| Mismas pastillas, notas, cifras, cabeceras y tablas en todas las pantallas | `core/ui`, `css/comunes.css` |
+| Vista de tabla en Asignaturas y Evaluaciones; cada pantalla recuerda la suya | `subjects`, `assessments`, `settings.views` |
+| Diagnóstico: registros, tamaño y daños | `store.diagnose`, `settings` |
+| Recordatorio de copia antes de importar o combinar | `settings.remindBackup` |
+| Estilos divididos por pantalla | `css/` |
+| Pruebas de los cálculos y comprobador de versión | `pruebas/`, `Plantillas\Comprobar-version.ps1` |
+
+Decisiones:
+- **La copia la hace siempre quien usa la app.** Antes de importar o combinar solo se recuerda; no se guarda ninguna copia automática.
+- **El diagnóstico solo lee.** Compara lo guardado en IndexedDB con lo que hay en memoria y comprueba que una copia hecha ahora se puede leer entera.
+- **`views.css` se dividió** porque tenía 1.094 líneas y reglas de la misma pantalla repartidas por versiones. No hace la app más rápida: la hace más fácil de cambiar. Se comprobó que cada pantalla quedaba idéntica antes de tocar el formato.
+- **`extraNeed` y `finalAverage` pasaron a `calc`**: dentro de una pantalla no se podían probar.
+- **Las pruebas no cargan `db.js`**, así que no pueden tocar los datos reales.
+
+### Medias a mano, repetidas y tablas (v1.16.0) · hecho
+
+| Tarea | Dónde |
+|---|---|
+| Medias de trabajos, asistencia y examen, con su peso y lo que falta para aprobar | `averages`, `calc.block`, `calc.combine` |
+| Apuntar un curso anterior y usar las medias que se guardan | `averages.openAttempt`, `course` |
+| Columnas de trabajos, asistencia y examen en la tabla de asignaturas | `calc.kindGrades`, `subjects` |
+| Elegir columnas, copiar, editar y marcar varias | `tables`, `ui.sortTable` |
+
+Decisiones:
+- **Las medias son los bloques de la guía**, no un dato aparte: el bloque gana `fixed` (media a mano, que manda sobre la calculada) y `kept` (guardada de otro curso). Esquema de copias 12, sin migrar la base.
+- **El tipo de un bloque sale de su nombre** (`utils.gradeKind`): no hay que elegirlo, y si no se reconoce, no entra en esas columnas.
+- **La nota de asistencia nunca se pone sola**: se ofrece el % de clases como nota y se acepta con un botón, porque cada guía la puntúa a su manera.
+- **Las evaluaciones sin bloque no se meten solas en uno** si la asignatura se repite: pueden ser del curso anterior.
+- **Al editar una tabla, las filas no se mueven** aunque cambie el dato por el que se ordenan, y «Deshacer» no pisa un dato que haya cambiado después en otro sitio.
+
+### Asignaturas que se repiten (v1.17.0) · hecho
+
+| Tarea | Dónde |
+|---|---|
+| Convocatorias gastadas y las que quedan | `repeat`, `calc.calls`, `course` |
+| Copiar bloques, pesos y mínimos de otra asignatura | `averages.schemeButton`, `grades` |
+| Aviso de partes por debajo del mínimo | `calc.belowMin`, `grades.minsCard` |
+| Qué vale del material del curso pasado | `repeat`, `calc.liveUnits` |
+
+Decisiones:
+- **Las convocatorias las escribe quien usa la app** (`attempts[].calls` y `callsNow`): cada universidad cuenta a su manera las no presentadas. Con algún curso sin indicar, lo que queda se da como máximo y no se avisa de «última».
+- **La marca del material va en la asignatura** (`reuse: { id: ok | check | old }`), no en cada apunte: así no cambia su fecha de edición.
+- **Los temas que ya no valen no se borran**, pero `calc.liveUnits` los deja fuera de progreso, exámenes, plan y repasos. Un indicador nuevo sobre temas tiene que usar `liveUnits`, no `S.units`.
+
 ---
 
 ## 8. Reglas de los indicadores (no inventar)
@@ -547,5 +727,12 @@ Decisiones:
 | Faltas que te quedan | Límite (número de la guía, o ⌊clases × (100 − % mínimo) ÷ 100⌋, con las clases puestas a mano o las del calendario) − faltas apuntadas (las justificadas, si cuentan) | «Sin límite de faltas puesto»; con %, pide cuántas clases hay |
 | % de asistencia | (clases del calendario ya pasadas − faltas en esos días) ÷ clases pasadas | No aparece sin clases pasadas en el calendario |
 | Media objetivo | (objetivo × (créditos con nota + los que quedan) − Σ créditos × nota) ÷ créditos que quedan. «Imposible» si pasa de 10, «asegurada» si no llega a 5 | Pide los créditos de la carrera |
+| Nota necesaria para tu objetivo | Igual que «qué necesito en un bloque», con la nota objetivo de la asignatura | Sin objetivo, solo 5, 7 y 9 |
+| Nota para la extraordinaria | (objetivo × 100 − Σ peso × nota de los bloques guardados) ÷ peso de los que se repiten, y nunca menos que sus mínimos. No es posible si pasa de 10 o si un bloque guardado no llega a su mínimo | — |
+| Progreso de un curso de la carrera | Créditos del expediente con ese curso ÷ créditos por curso (60 si no se ponen) | No aparece si ninguna asignatura del expediente tiene curso |
+| Notas de corte y requisitos | Media ponderada y créditos aprobados frente a los mínimos que ponga el usuario | «Sin datos» o «Sin mínimos» |
+| Horas de clase por semana | Minutos de las clases con inicio y fin ÷ semanas del calendario en las que hay alguna | «—» |
+| Resumen de un cuatrimestre | Aprobadas, créditos y media del expediente con ese año y cuatrimestre (las anuales, en el 2.º). Horas y exámenes por fechas aproximadas: 1.º de septiembre a enero, 2.º de febrero a julio | «—» en la media |
+| Media final simulada | (Σ créditos × nota + media supuesta × créditos que quedan) ÷ (créditos con nota + créditos que quedan). Supone que todo lo que queda tendrá nota | Pide los créditos de la carrera |
 | Bloques del pomodoro | Tiempo contado ÷ duración del bloque elegida al empezar | — |
 | Propuesta al cerrar el curso | Nota final de la app (todo calificado y pesos al 100 %): aprobada si ≥ 5 y cumple los mínimos; si no, suspendida; sin nota final, «sigue». Siempre se puede cambiar antes de aplicar | «Sin notas en la app» |

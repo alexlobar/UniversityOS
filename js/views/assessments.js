@@ -137,6 +137,9 @@
     return U.fmtNum(a.grade, 2) + (a.maxGrade !== 10 ? '/' + U.fmtNum(a.maxGrade, 1) : '');
   }
 
+  /** Nota con su color (según la nota sobre 10) y, si no es sobre 10, también el máximo. */
+  function gradeTag(a) { return ui.gradeTag(a.grade / a.maxGrade * 10, { text: gradeText(a), title: 'Nota obtenida' + (a.maxGrade !== 10 ? ' · ' + U.fmtNum(a.grade / a.maxGrade * 10, 2) + ' sobre 10' : '') }); }
+
   /** Fila de evaluación. o: { showSubject, compact } */
   function row(a, o) {
     o = o || {};
@@ -152,7 +155,9 @@
       o.showSubject && s ? ui.subjectChip(s) : null,
       a.time ? el('span', { text: a.time }) : null,
       a.place && !o.compact ? el('span', { text: a.place }) : null,
-      comp ? el('span', { text: comp.name }) : a.weight != null ? el('span', { text: U.fmtNum(a.weight) + ' % de la nota' }) : null,
+      comp ? ui.pill('plain', 'layers', comp.name + (comp.weight != null ? ' · ' + U.fmtNum(comp.weight) + ' %' : ''), 'Bloque de la nota')
+        : a.weight != null ? ui.pill('plain', 'layers', U.fmtNum(a.weight) + ' % de la nota', 'Peso en la nota') : null,
+      o.showSubject && !o.compact && s ? ui.facts(s, { only: ['level', 'semester'] }) : null,
       a.group && a.members.length && !o.compact ? el('span', { class: 'group-members', text: 'Con ' + a.members.join(', ') }) : null,
       cov && cov.total ? el('span', { class: 'arow__cov' + (cov.done === cov.total ? ' is-full' : '') },
         [I.status(cov.done === cov.total ? 'studied' : cov.done ? 'studying' : 'pending', 12),
@@ -160,7 +165,7 @@
     ].filter(Boolean);
 
     let side;
-    if (done && a.grade != null) side = el('span', { class: 'arow__grade', title: 'Nota obtenida', text: gradeText(a) });
+    if (done && a.grade != null) side = gradeTag(a);
     else if (done) side = el('span', { class: 'arow__when muted', text: 'Hecha' });
     else if (days != null && days >= 0 && days <= 7) {
       // Cuenta atrás destacada la última semana
@@ -249,6 +254,74 @@
     return out.filter(Boolean);
   }
 
+  /* ── Tabla ───────────────────────────────────────────────── */
+
+  let tableSort = { key: 'date', dir: 1 };
+
+  /** Todas las evaluaciones (también las hechas), ordenables por columnas. */
+  function assessmentsTable(list) {
+    const T = UOS.feature.tables;
+    const set = function (a, patch) { T.commit('assessments', 'assessments', a.id, function () { S.saveAssessment(Object.assign({ id: a.id }, patch)); }); };
+    const block = function (a) { return a.componentId ? (subj(a).evaluation || []).find(function (x) { return x.id === a.componentId; }) || null : null; };
+    const mark = function (status) {
+      return function (ids) {
+        const before = ids.map(S.assessment).filter(function (a) { return a && a.status !== status; });
+        before.forEach(function (a) { S.setAssessmentStatus(a.id, status); });
+        const done = status === 'done';
+        ui.toast(before.length ? U.plural(before.length, 'evaluación marcada', 'evaluaciones marcadas') + (done ? ' como ' + (before.length === 1 ? 'hecha' : 'hechas') : ' como ' + (before.length === 1 ? 'pendiente' : 'pendientes')) : 'Ya estaban así: no ha cambiado nada', {
+          type: 'success', action: before.length ? { label: 'Deshacer', onClick: function () {
+            const now = Date.now();
+            S.restoreMany('assessments', before.map(function (a) { return Object.assign({}, a, { updatedAt: now }); }));
+          } } : null });
+      };
+    };
+    const edit = {
+      date: function (a) { return T.dateCell('assessments', 'date', a, { value: a.date, label: 'Fecha de ' + a.title, save: function (v) { set(a, { date: v }); } }); },
+      weight: function (a) {
+        const c = block(a);
+        return T.numberCell('assessments', 'weight', a, { value: a.weight, min: 0, max: 100, label: 'Peso de ' + a.title, title: c ? 'Vacío: cuenta con el peso de su bloque, «' + c.name + '»' : 'Peso en la nota (%)',
+          save: function (v) { set(a, { weight: v }); } });
+      },
+      state: function (a) { return T.selectCell('assessments', 'state', a, { value: a.status, options: [{ id: 'pending', name: 'Pendiente' }, { id: 'done', name: 'Hecha' }], label: 'Estado de ' + a.title, save: function (v) { set(a, { status: v }); } }); },
+      grade: function (a) {
+        const inp = T.numberCell('assessments', 'grade', a, { value: a.grade, min: 0, max: a.maxGrade, label: 'Nota de ' + a.title, title: 'Sobre ' + U.fmtNum(a.maxGrade) + '. Al ponerla queda como hecha.',
+          save: function (v) { set(a, v == null ? { grade: null } : { grade: v, status: 'done' }); } });
+        return a.maxGrade === 10 ? inp : [inp, el('small', { class: 'muted', text: ' /' + U.fmtNum(a.maxGrade) })];
+      }
+    };
+    const today = U.todayKey();
+    const state = function (a) { return a.status === 'done' ? 2 : a.date && a.date < today ? 0 : 1; };
+    const on10 = function (a) { return a.grade == null ? null : a.grade / a.maxGrade * 10; };
+    const subj = function (a) { return S.subject(a.subjectId) || { name: '', color: '' }; };
+    const weight = function (a) {
+      if (a.weight != null) return a.weight;
+      const c = a.componentId ? (subj(a).evaluation || []).find(function (x) { return x.id === a.componentId; }) : null;
+      return c ? { block: c } : null;
+    };
+    const dash = function () { return el('span', { class: 'muted', text: '—' }); };
+    const nDone = list.filter(function (a) { return a.status === 'done'; }).length;
+    return T.view({ key: 'assessments', edit: edit,
+      pick: [{ label: 'Pendientes', icon: 'clock', run: mark('pending') }, { label: 'Hechas', icon: 'check', kind: 'primary', run: mark('done') }], table: {
+      key: 'at', rows: list, sort: tableSort, onSort: function (x) { tableSort = x; UOS.router.refresh(); },
+      name: function (a) { return a.title; }, onOpen: function (a) { openForm(a.id); },
+      cols: [
+        { key: 'title', label: 'Evaluación', cls: 'rtable__name', val: function (a) { return U.norm(a.title); },
+          cell: function (a) { return [el('span', { text: a.title }), a.group ? ui.badge('En grupo', 'neutral') : null]; } },
+        { key: 'subject', label: 'Asignatura', val: function (a) { return U.norm(subj(a).name); }, cell: function (a) { return ui.subjectChip(subj(a)); } },
+        { key: 'type', label: 'Tipo', val: function (a) { return U.norm(U.nameOf(U.ASSESSMENT_TYPES, a.type)); },
+          cell: function (a) { return ui.badge(U.nameOf(U.ASSESSMENT_TYPES, a.type), C.isExam(a) ? 'accent' : 'info'); } },
+        { key: 'date', label: 'Fecha', text: function (a) { return a.date ? a.date.split('-').reverse().join('/') + (a.time ? ' ' + a.time : '') : ''; }, val: function (a) { return a.date || '9999'; }, cell: function (a) { return a.date ? U.fmtDate(a.date) + (a.time ? ' · ' + a.time : '') : dash(); } },
+        { key: 'block', label: 'Bloque', long: 'Bloque de la guía', off: true, val: function (a) { const c = block(a); return c ? U.norm(c.name) : 'zz'; }, cell: function (a) { const c = block(a); return c ? c.name : dash(); } },
+        { key: 'place', label: 'Lugar', long: 'Lugar o forma de entrega', off: true, val: function (a) { return U.norm(a.place) || 'zz'; }, cell: function (a) { return a.place || dash(); } },
+        { key: 'weight', label: 'Peso', long: 'Peso en la nota', num: true, val: function (a) { const w = weight(a); return w == null ? -1 : w.block ? w.block.weight || 0 : w; },
+          cell: function (a) { const w = weight(a); return w == null ? dash() : w.block ? el('span', { title: 'Bloque: ' + w.block.name, text: w.block.weight != null ? U.fmtNum(w.block.weight) + ' % (bloque)' : w.block.name }) : U.fmtNum(w) + ' %'; } },
+        { key: 'state', label: 'Estado', val: state, cell: function (a) { const x = state(a); return ui.badge(x === 2 ? 'Hecha' : x === 0 ? 'Sin marcar' : 'Pendiente', x === 2 ? 'success' : x === 0 ? 'warning' : 'neutral'); } },
+        { key: 'grade', label: 'Nota', num: true, val: function (a) { const n = on10(a); return n == null ? -1 : n; }, cell: function (a) { return a.grade != null ? gradeTag(a) : dash(); } }
+      ],
+      foot: { title: U.plural(list.length, 'evaluación', 'evaluaciones') + ': ' + U.plural(nDone, 'hecha', 'hechas') + ' y ' + U.plural(list.length - nDone, 'pendiente', 'pendientes') }
+    } });
+  }
+
   /* ── Vista global ────────────────────────────────────────── */
 
   UOS.views.assessments = {
@@ -267,16 +340,17 @@
       const head = ui.pageHead({
         title: 'Evaluaciones',
         subtitle: U.plural(nExams, 'examen pendiente', 'exámenes pendientes') + ' · ' + U.plural(nTasks, 'entrega pendiente', 'entregas pendientes'),
-        actions: [ui.button('Pegar fechas de examen', { icon: 'list', title: 'Pegar el calendario de exámenes de la facultad', onClick: function () { UOS.feature.career.openExamPaste(); } }),
-          ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
+        more: [{ label: 'Pegar fechas de examen', icon: 'list', title: 'Pegar el calendario de exámenes de la facultad', onClick: function () { UOS.feature.career.openExamPaste(); } },
+          list.length > 1 ? { label: 'Marcar varias a la vez', icon: 'check', onClick: function () { UOS.feature.tables.startSelect('assessments'); } } : null],
+        actions: [ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })]
       });
 
-      const filter = el('div', { class: 'seg seg--tabs', role: 'tablist' }, [['all', 'Todas'], ['exam', 'Exámenes'], ['task', 'Trabajos y prácticas']].map(function (x) {
-        return el('button', {
-          type: 'button', role: 'tab', class: 'seg__btn' + (viewState.filter === x[0] ? ' is-on' : ''), 'aria-selected': String(viewState.filter === x[0]),
-          on: { click: function () { viewState.filter = x[0]; UOS.router.refresh(); } }
-        }, x[1]);
-      }));
+      const filter = ui.segTabs({ label: 'Tipo', key: 'afilter', value: viewState.filter, list: [['all', 'Todas'], ['exam', 'Exámenes'], ['task', 'Trabajos y prácticas']],
+        onPick: function (v) { viewState.filter = v; UOS.router.refresh(); } });
+      // Marcar varias se hace en la tabla, aunque la vista elegida sea la lista.
+      const mode = UOS.feature.tables.selecting('assessments') ? 'table' : S.settings().views.assessments;
+      const modes = ui.segTabs({ label: 'Vista', key: 'aview', value: mode, list: [['list', 'Lista'], ['table', 'Tabla']],
+        onPick: function (v) { S.updateSettings({ views: Object.assign({}, S.settings().views, { assessments: v }) }); } });
 
       let body;
       if (!all.length) {
@@ -287,11 +361,13 @@
             ? ui.button('Nueva evaluación', { kind: 'primary', icon: 'plus', onClick: function () { openForm(); } })
             : ui.button('Nueva asignatura', { kind: 'primary', icon: 'plus', onClick: function () { UOS.feature.subjects.openForm(); } })]
         });
+      } else if (mode === 'table') {
+        body = list.length ? assessmentsTable(list) : ui.empty({ compact: true, icon: 'search', title: 'Nada con este filtro' });
       } else {
         const secs = sections(list, { showSubject: true }, viewState);
         body = secs.length ? el('div', { class: 'stack' }, secs) : ui.empty({ compact: true, icon: 'search', title: 'Nada con este filtro' });
       }
-      return el('div', { class: 'page' }, [head, UOS.feature.scope.bar(), all.length ? filter : null, body]);
+      return el('div', { class: 'page' }, [head, UOS.feature.scope.bar(), all.length ? el('div', { class: 'view-bar' }, [filter, modes]) : null, body]);
     }
   };
 

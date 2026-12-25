@@ -52,7 +52,7 @@
     const nNotes = ctx.notes[u.id] || 0;
     const nWrong = u.mistakes.filter(function (m) { return !m.resolved; }).length;
     const exams = ctx.exams.filter(function (a) { return a.unitIds.indexOf(u.id) > -1; });
-    return el('div', { class: 'urow urow--' + u.status }, [
+    return el('div', { class: 'urow urow--' + u.status + (s.reuse[u.id] === 'old' ? ' is-old' : '') }, [
       ui.statusButton(u, function (st) { setStatus(u.id, st); }),
       el('span', { class: 'urow__num', text: String(i + 1) }),
       el('button', {
@@ -60,6 +60,7 @@
         on: { click: function () { openSheet(u.id); } }
       }, el('span', { text: u.title })),
       el('span', { class: 'urow__meta' }, [
+        UOS.feature.repeat.badge(s.id, u.id),
         u.tags.map(function (id) { const t = U.byId(U.UNIT_TAGS, id); return ui.badge(t.name, t.tone); }),
         exams.slice(0, 2).map(function (a) {
           return el('span', { class: 'badge badge--accent', title: a.title + (a.date ? ' · ' + U.fmtDate(a.date) : ''),
@@ -76,6 +77,7 @@
         ui.iconButton('more', 'Más acciones', function (ev) {
           ui.menu(ev.currentTarget, [
             { label: 'Abrir ficha del tema', icon: 'eye', onClick: function () { openSheet(u.id); } },
+            UOS.feature.repeat.menuItem(s.id, u.id),
             { label: 'Subir documento a este tema', icon: 'upload', onClick: function () { UOS.feature.documents.upload(s.id, { unitId: u.id }); } },
             { label: 'Nuevo apunte de este tema', icon: 'pen', onClick: function () { UOS.feature.notes.openEditor(null, { subjectId: s.id, unitId: u.id }); } },
             'sep',
@@ -93,7 +95,8 @@
 
   function renderTab(s) {
     const list = S.units(s.id);
-    const c = C.unitCounts(list);
+    const c = C.subjectProgress(s.id);
+    const nOld = list.length - c.total;      // del curso pasado y ya no valen: no cuentan
     // Recuentos de una pasada, para no recorrer documentos y apuntes por cada fila.
     const ctx = { docs: {}, notes: {}, exams: C.upcoming({ subjectId: s.id, group: 'exam' }) };
     S.documents(s.id).forEach(function (d) { if (d.unitId) ctx.docs[d.unitId] = (ctx.docs[d.unitId] || 0) + 1; });
@@ -103,7 +106,7 @@
       el('div', { class: 'units-summary__text' }, [
         el('strong', { text: c.done + ' de ' + c.total }),
         el('span', { text: ' temas estudiados o repasados' }),
-        el('span', { class: 'muted', text: ' · ' + U.pct(c.pct) })
+        el('span', { class: 'muted', text: (c.total ? ' · ' + U.pct(c.pct) : '') + (nOld ? ' · ' + nOld + (nOld === 1 ? ' ya no vale' : ' ya no valen') : '') })
       ]),
       ui.progressBar(c),
       UOS.feature.subjects.statusLegend(c)

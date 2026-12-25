@@ -288,9 +288,11 @@
   function head(mode) {
     return ui.pageHead({
       title: 'Calendario',
+      more: [
+        { label: 'Pegar horario de clases', icon: 'list', onClick: function () { UOS.feature.timetable.open(); } },
+        { label: 'Exportar a otro calendario (.ics)', icon: 'download', onClick: openExport }
+      ],
       actions: [
-        ui.button('Pegar horario', { icon: 'list', title: 'Convertir tu horario de clases en clases semanales', onClick: function () { UOS.feature.timetable.open(); } }),
-        ui.button('Exportar', { icon: 'download', title: 'Exportar a otro calendario (.ics)', onClick: openExport }),
         ui.button('Nuevo evento', { icon: 'plus', kind: 'primary', onClick: function () { openEventForm(null, { date: mode === 'month' && state.selected ? state.selected : U.todayKey() }); } })
       ]
     });

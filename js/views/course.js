@@ -73,6 +73,7 @@
           validate: function (v, all) { return all.choice === 'pass' && v == null ? 'Pon la nota.' : ''; } },
         { name: 'noShow', type: 'toggle', toggleLabel: 'No presentado', width: 'third' },
         { name: 'failGrade', label: 'Nota (opcional)', type: 'number', min: 0, max: 4.99, step: 0.01, inputmode: 'decimal', width: 'third' },
+        { name: 'calls', label: 'Convocatorias gastadas', type: 'number', min: 0, max: 4, step: 1, inputmode: 'numeric', width: 'third', hint: 'Este curso, las que cuenten.' },
         { name: 'fresh', type: 'toggle', toggleLabel: 'Empezar de cero el curso que viene',
           hint: 'Los bloques vuelven a estar sin nota, los exámenes y entregas hechos dejan de contar para la nota (siguen en la lista) y las faltas empiezan de cero. Lo de ahora queda guardado en el intento.' }
       ];
@@ -80,13 +81,14 @@
         fields.push({ name: 'keep', label: 'Te guardan la nota de', type: 'checklist',
           options: blocks.map(function (b) { return { id: b.id, name: b.name + ' (' + f2(b.grade) + ')' }; }) });
       }
-      const form = ui.form(fields, { choice: st.def, passGrade: st.def === 'pass' ? st.grade : null, failGrade: st.def === 'carry' ? st.grade : null, noShow: false, fresh: true, keep: [] }, {
+      const form = ui.form(fields, { choice: st.def, passGrade: st.def === 'pass' ? st.grade : null, failGrade: st.def === 'carry' ? st.grade : null, noShow: false, calls: s.callsNow, fresh: true, keep: [] }, {
         onChange: function (name, v, api) { sync(api, v); }
       });
       function sync(api, v) {
         api.show('passGrade', v.choice === 'pass');
         api.show('noShow', v.choice === 'carry');
         api.show('failGrade', v.choice === 'carry' && !v.noShow);
+        api.show('calls', v.choice === 'carry');
         api.show('fresh', v.choice === 'carry');
         if (blocks.length) api.show('keep', v.choice === 'carry' && v.fresh);
         const hint = api.field ? api.field('choice') : null;
@@ -165,7 +167,7 @@
         S.saveSubject({ id: s.id, archived: true });
       } else if (v.choice === 'carry') {
         const before = S.carrySubject(s.id, {
-          year: year, grade: v.noShow ? null : v.failGrade, noShow: v.noShow, blocks: blockGrades(s.id), fresh: v.fresh, keep: v.keep || []
+          year: year, grade: v.noShow ? null : v.failGrade, noShow: v.noShow, calls: v.calls, blocks: blockGrades(s.id), fresh: v.fresh, keep: v.keep || []
         });
         if (before) { undo.subjects.push(before.subject); undo.assessments.push.apply(undo.assessments, before.assessments); }
       } else if (v.choice === 'archive') {
@@ -197,22 +199,23 @@
   /* ── Piezas para otras pantallas ─────────────────────────── */
 
   function attemptText(x) {
-    return (x.year || 'Curso sin indicar') + ': ' + (x.noShow ? 'no presentado' : x.grade != null ? f2(x.grade) : 'suspendida');
+    return (x.year || 'Curso sin indicar') + ': ' + (x.noShow ? 'no presentado' : x.grade != null ? f2(x.grade) : 'sin aprobar');
   }
 
   /** En el resumen de una asignatura arrastrada: sus intentos anteriores. null si no tiene. */
   function attemptsCard(s) {
-    if (!s.attempts.length) return null;
+    if (!s.attempts.length && !s.callsNow) return null;
     return ui.card({
-      title: 'Cursos anteriores', icon: 'refresh', meta: nth(enrolment(s)),
-      body: el('div', { class: 'stack stack--tight' }, s.attempts.slice().reverse().map(function (x) {
+      title: s.attempts.length ? 'Cursos anteriores' : 'Convocatorias', icon: 'refresh', meta: nth(enrolment(s)),
+      action: ui.iconButton('plus', 'Añadir otro curso anterior', function () { UOS.feature.averages.openAttempt(s.id); }, { size: 'sm' }),
+      body: el('div', { class: 'stack stack--tight' }, [s.attempts.slice().reverse().map(function (x) {
         const blocks = x.blocks.filter(function (b) { return b.grade != null; });
         return el('div', { class: 'attempt' }, [
-          el('p', { class: 'attempt__head', text: attemptText(x) }),
+          el('p', { class: 'attempt__head' }, [el('span', { text: attemptText(x) }), ui.iconButton('edit', 'Editar este curso', function () { UOS.feature.averages.openAttempt(s.id, x.id); }, { size: 'sm' })]),
           blocks.length ? el('p', { class: 'small muted', text: blocks.map(function (b) { return b.name + ' ' + f2(b.grade); }).join(' · ') }) : null,
           x.absences ? el('p', { class: 'small muted', text: U.plural(x.absences, 'falta', 'faltas') + ' ese curso' }) : null
         ]);
-      }))
+      }), UOS.feature.repeat.callsLine(s)])
     });
   }
 
@@ -234,7 +237,7 @@
   }
 
   /** Etiqueta para la tarjeta y la cabecera de la asignatura. null si es la primera matrícula. */
-  function badge(s) { return s.attempts.length && !s.archived ? ui.badge(nth(enrolment(s)), 'warning') : null; }
+  function badge(s) { return s.archived ? null : [s.attempts.length ? ui.badge(nth(enrolment(s)), 'warning') : null, UOS.feature.repeat.callsBadge(s)]; }
 
   UOS.feature.course = { open, attemptsCard, carriedCard, badge, currentYear };
 })();

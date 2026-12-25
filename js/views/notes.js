@@ -54,11 +54,46 @@
       words.textContent = U.plural(n, 'palabra', 'palabras');
     }
 
+    // Lo último que se sabe que está guardado: sirve para ver quién ha cambiado qué.
+    const snapOf = function (n) { return { title: n.title, body: n.body, unitId: n.unitId || null, pinned: !!n.pinned }; };
+    const same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+    const read = function () { return { title: title.value, body: body.value, unitId: unitSel.value || null, pinned: pinned }; };
+    let base = read();
+    const paintPin = function () { pinBtn.classList.toggle('is-on', pinned); pinBtn.setAttribute('aria-pressed', String(pinned)); };
+
+    /** Otra pestaña ha guardado algo: si es este apunte, se pone aquí. Nunca se pierde lo escrito en una de las dos. */
+    function onRemote(type) {
+      if (type !== 'remote' || !id) return;
+      const n = S.note(id);
+      if (!n) { status.textContent = 'Eliminado en otra pestaña: si sigues escribiendo, se vuelve a guardar'; return; }
+      const now = snapOf(n), mine = read();
+      if (same(now, base)) return;
+      const both = !same(mine, base) && (now.title !== base.title || now.body !== base.body) && (now.title !== mine.title || now.body !== mine.body);
+      if (both) {                      // escrito en las dos a la vez: se guardan las dos versiones
+        S.saveNote({ subjectId: subjectId, title: (now.title || 'Sin título').slice(0, 180) + ' (otra pestaña)', body: now.body, unitId: now.unitId });
+        base = now;
+        ui.toast('Has escrito en este apunte en dos pestañas. La otra versión está en un apunte aparte.', { duration: 9000 });
+        return;
+      }
+      if (!same(mine, base)) { base = now; return; }
+      base = now;
+      const pos = [body.selectionStart, body.selectionEnd];
+      title.value = now.title;
+      body.value = now.body;
+      try { body.setSelectionRange(pos[0], pos[1]); } catch (e) { /* más corto que antes */ }
+      unitSel.value = now.unitId || '';
+      pinned = now.pinned;
+      paintPin();
+      countWords();
+      status.textContent = 'Actualizado desde otra pestaña';
+    }
+    const unsubscribe = S.subscribe(onRemote);
+
     function saveNow() {
       const v = { title: title.value, body: body.value, unitId: unitSel.value || null, pinned: pinned };
       if (!id && !v.title.trim() && !v.body.trim()) return;
       const rec = S.saveNote(Object.assign({ id: id, subjectId: subjectId }, v));
-      if (rec) { id = rec.id; status.textContent = 'Guardado'; }
+      if (rec) { id = rec.id; base = read(); status.textContent = 'Guardado'; }
     }
     const saveLater = U.debounce(saveNow, 600);
     const typing = function () { status.textContent = 'Guardando…'; countWords(); saveLater(); };
@@ -67,8 +102,7 @@
     unitSel.addEventListener('change', function () { saveLater.cancel(); saveNow(); });
     pinBtn.addEventListener('click', function () {
       pinned = !pinned;
-      pinBtn.classList.toggle('is-on', pinned);
-      pinBtn.setAttribute('aria-pressed', String(pinned));
+      paintPin();
       saveLater.cancel();
       saveNow();
     });
@@ -112,7 +146,7 @@
         el('div', { class: 'note-editor__meta' }, [unitSel, status, words]),
         body
       ]),
-      onClose: function () { saveLater.flush(); document.removeEventListener('visibilitychange', onHide); }
+      onClose: function () { saveLater.flush(); unsubscribe(); document.removeEventListener('visibilitychange', onHide); }
     });
     setTimeout(function () { (note ? body : title).focus(); }, 30);
   }
@@ -213,12 +247,14 @@
       ]),
       el('div', { class: 'ncard__foot' }, [
         unit ? el('span', { class: 'ncard__unit', text: unit.title }) : el('span', { class: 'ncard__unit is-muted', text: 'Sin tema' }),
+        UOS.feature.repeat.badge(n.subjectId, n.id),
         el('span', { class: 'ncard__date', text: U.relTime(n.updatedAt) }),
         n.body.trim() ? ui.iconButton('read', 'Leer a pantalla completa', function () { openReader(n.id); }, { size: 'sm' }) : null,
         ui.iconButton('more', 'Más acciones', function (ev) {
           ui.menu(ev.currentTarget, [
             { label: 'Leer a pantalla completa', icon: 'read', disabled: !n.body.trim(), onClick: function () { openReader(n.id); } },
             { label: n.pinned ? 'Desfijar' : 'Fijar arriba', icon: 'pin', onClick: function () { togglePin(n.id); } },
+            UOS.feature.repeat.menuItem(n.subjectId, n.id),
             'sep',
             { label: 'Eliminar', icon: 'trash', danger: true, onClick: function () { remove(n.id); } }
           ]);

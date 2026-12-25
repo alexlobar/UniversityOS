@@ -127,6 +127,32 @@
     return parsed;
   }
 
+  /**
+   * Antes de importar o combinar: recuerda hacer una copia. No la hace la app; la haces tú
+   * con el botón o sigues sin ella. Devuelve false si se cancela.
+   */
+  function remindBackup(action) {
+    if (!S.counts().subjects && !S.counts().records) return Promise.resolve(true);   // aquí no hay nada que perder
+    return new Promise(function (resolve) {
+      let answer = false;
+      const m = ui.modal({
+        title: '¿Tienes una copia de lo de ahora?', size: 'sm', live: true,
+        body: function () {
+          const at = S.settings().lastBackupAt;
+          const fresh = at && Date.now() - at < 3600000;
+          return el('div', { class: 'stack' }, [
+            el('p', { text: 'Vas a ' + action + '. Si algo no sale como esperas, solo podrás volver atrás con una copia guardada antes.' }),
+            el('p', { class: 'persist', 'data-state': fresh ? 'ok' : 'risk' }, [I.get(fresh ? 'shield' : 'alert', 14),
+              el('span', { text: at ? 'Tu última copia: ' + U.fmtStamp(at) + (fresh ? '' : '. Lo que hayas cambiado después no está en ella.') : 'Nunca has guardado una copia en este dispositivo.' })]),
+            el('div', null, ui.button(isTouch() ? 'Compartir copia ahora' : 'Descargar copia ahora', { icon: isTouch() ? 'upload' : 'download', onClick: saveCopy }))
+          ]);
+        },
+        actions: [{ label: 'Cancelar', kind: 'ghost' }, { label: 'Seguir', kind: 'primary', primary: true, onClick: function () { answer = true; m.close(true); return false; } }],
+        onClose: function () { resolve(answer); }
+      });
+    });
+  }
+
   async function importCopy() {
     const files = await ui.pickFiles({ multiple: false, accept: '.json,.txt,.zip,application/json,text/plain,application/zip' });
     if (!files.length) return;
@@ -134,6 +160,7 @@
     const isZip = /\.zip$/i.test(file.name) || /zip/.test(file.type);
     let parsed;
     try { parsed = isZip ? await readZip(file) : S.parseBackup(await file.text()); } catch (err) { ui.toast(err.message, { type: 'error' }); return; }
+    if (!(await remindBackup('reemplazar los datos de este dispositivo por los del archivo'))) return;
     const c = parsed.counts;
     const now = S.counts();
     const inZip = isZip ? parsed.zipFiles.length : 0;
@@ -151,7 +178,7 @@
         c.events ? U.plural(c.events, 'evento del calendario', 'eventos del calendario') : '',
         c.records ? U.plural(c.records, 'asignatura del expediente', 'asignaturas del expediente') : ''
       ].filter(Boolean),
-      note: now.subjects ? 'Ahora tienes ' + U.plural(now.subjects, 'asignatura', 'asignaturas') + ' en este dispositivo: si no tienes copia de ellas, guárdala antes. Para juntar los datos de dos dispositivos sin perder nada, usa «Combinar archivo» en «Móvil y ordenador».' : '',
+      note: now.subjects ? 'Ahora tienes ' + U.plural(now.subjects, 'asignatura', 'asignaturas') + ' en este dispositivo. Para juntar los datos de dos dispositivos sin perder nada, usa «Combinar archivo» en «Móvil y ordenador».' : '',
       confirmLabel: 'Reemplazar mis datos', danger: true
     });
     if (!ok) return;
@@ -214,6 +241,7 @@
       ui.toast('Los dos dispositivos ya tenían lo mismo: no hay nada que combinar.', { type: 'success' });
       return;
     }
+    if (!(await remindBackup('combinar los datos de este dispositivo con los del archivo'))) return;
     const when = parsed.exportedAt && !isNaN(Date.parse(parsed.exportedAt)) ? U.fmtStamp(Date.parse(parsed.exportedAt)) : '';
     const ok = await ui.confirm({
       title: 'Combinar con otro dispositivo',
@@ -329,6 +357,41 @@
     out.appendChild(ui.button('Liberar espacio', { size: 'sm', kind: 'danger-ghost', onClick: async function () {
       if (await S.purgeFiles(r.ids)) { out.textContent = 'Espacio liberado: ' + U.fmtBytes(r.bytes) + '.'; }
     } }));
+  }
+
+  /* ── Diagnóstico ─────────────────────────────────────────── */
+
+  const DIAG_NAMES = { subjects: 'Asignaturas', units: 'Temas', documents: 'Documentos (la lista)', files: 'Archivos de los documentos', notes: 'Apuntes',
+    assessments: 'Evaluaciones', sessions: 'Sesiones de estudio', events: 'Eventos del calendario', records: 'Expediente' };
+
+  async function runDiagnose(btn, out) {
+    btn.disabled = true;
+    U.clear(out);
+    out.appendChild(el('p', { class: 'small muted', text: 'Revisando…' }));
+    let r;
+    try { r = await S.diagnose(); } catch (err) {
+      r = { rows: [], problems: [{ level: 'error', text: 'No se ha podido leer lo guardado: ' + (err && err.message ? err.message : err) }], bytes: 0 };
+    }
+    btn.disabled = false;
+    const serious = r.problems.filter(function (p) { return p.level !== 'info'; }).length;
+    // Los nombres internos de cada colección, en castellano.
+    const human = function (t) { return Object.keys(DIAG_NAMES).reduce(function (s, k) { return s.split('«' + k + '»').join('«' + DIAG_NAMES[k] + '»'); }, t); };
+    U.clear(out);
+    [
+      el('p', { class: 'persist', 'data-state': serious ? 'risk' : 'ok' }, [I.get(serious ? 'alert' : 'shield', 14),
+        el('span', { text: serious ? 'Hay ' + U.plural(serious, 'cosa que mirar', 'cosas que mirar') + ':' : 'Todo bien: nada dañado, y una copia hecha ahora se podría recuperar entera.' })]),
+      r.problems.length ? el('ul', { class: 'diag__list' }, r.problems.map(function (p) { return el('li', { class: 'diag__item diag__item--' + p.level, text: human(p.text) }); })) : null,
+      r.rows.some(function (x) { return x.bad && x.col !== 'files'; }) && r.backupOk ? el('p', { class: 'small muted', text: 'Para quitar lo dañado: guarda una copia y vuelve a importarla aquí. Lo demás se queda igual.' }) : null,
+      r.rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table rtable' }, [
+        el('thead', null, el('tr', null, [el('th', { scope: 'col', text: 'Qué' }), el('th', { scope: 'col', class: 'num', text: 'Cuántos' }), el('th', { scope: 'col', class: 'num', text: 'Ocupan' }), el('th', { scope: 'col', class: 'num', text: 'Dañados' })])),
+        el('tbody', null, r.rows.map(function (x) {
+          return el('tr', null, [el('td', { text: DIAG_NAMES[x.col] || x.col }), el('td', { class: 'num', text: String(x.n) }), el('td', { class: 'num', text: x.n ? U.fmtBytes(x.bytes) : '—' }),
+            el('td', { class: 'num' }, x.bad ? ui.badge(String(x.bad), 'danger') : el('span', { class: 'muted', text: '0' }))]);
+        })),
+        el('tfoot', null, el('tr', null, [el('th', { scope: 'row', text: 'Total' }), el('td', { class: 'num', text: String(r.rows.reduce(function (n, x) { return n + x.n; }, 0)) }), el('td', { class: 'num', text: U.fmtBytes(r.bytes) }), el('td')]))
+      ])) : null,
+      el('p', { class: 'small muted', text: 'Revisado ' + U.fmtStamp(Date.now()) + '. Solo ha leído los datos: no ha cambiado nada.' })
+    ].forEach(function (n) { if (n) out.appendChild(n); });
   }
 
   /* ── Apartados ───────────────────────────────────────────── */
@@ -490,6 +553,11 @@
         const c = S.counts();
         const orphanOut = el('span', { class: 'small muted' });
         const orphanBtn = ui.button('Buscar archivos sin usar', { size: 'sm', icon: 'search', onClick: function () { checkOrphans(orphanBtn, orphanOut); } });
+        const diagOut = el('div', { class: 'stack stack--tight diag' });
+        const diagBtn = ui.button('Hacer diagnóstico', { icon: 'shield', onClick: function () { runDiagnose(diagBtn, diagOut); } });
+        const diag = el('div', { class: 'full-copy' }, [
+          el('div', null, [el('p', { class: 'full-copy__title', text: 'Diagnóstico' }),
+            el('p', { class: 'small muted', text: 'Cuántos datos hay de cada tipo, cuánto ocupan y si hay algo dañado. Solo mira: no cambia nada.' })]), diagBtn]);
         const box = el('div', { class: 'stack' }, [
           el('div', { class: 'mini-stats mini-stats--5' }, [
             ['subjects', 'asignaturas'], ['units', 'temas'], ['documents', 'documentos'], ['notes', 'apuntes'], ['assessments', 'evaluaciones']
@@ -497,6 +565,8 @@
           el('p', { class: 'small', text: 'Documentos: ' + U.fmtBytes(c.bytes) + '. Se guardan en IndexedDB, dentro del navegador, sin el límite de 5 MB de las otras apps.' }),
           el('p', { class: 'small muted', 'data-k': 'usage', text: 'Calculando espacio…' }),
           el('p', { class: 'persist small', 'data-k': 'persist', hidden: true }),
+          el('div', { class: 'btn-row' }, [el('button', { type: 'button', class: 'btn btn--secondary btn--sm', 'data-almacen': '1', text: 'Espacio de todas tus apps' })]),
+          diag, diagOut,
           S.canSave() ? el('div', { class: 'btn-row' }, [orphanBtn, orphanOut]) : el('p', { class: 'persist small', 'data-state': 'risk', text: 'Este navegador no permite guardar datos (¿navegación privada?): lo que hagas se perderá al cerrar.' })
         ]);
         setTimeout(function () { fillStorage(box); }, 0);

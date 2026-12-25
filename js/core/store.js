@@ -12,9 +12,9 @@ UOS.store = (function () {
   // Esquema de las copias exportadas (2: sesiones y eventos; 3: sistema de evaluación y trabajos;
   // 4: expediente y datos del grado; 5: plan de estudio y objetivo semanal; 6: confianza y
   // errores de cada tema; 7: asistencia, media objetivo y pomodoro; 8: asignaturas arrastradas
-  // y aspecto; 9: etiquetas de temas, historial de notas y créditos por carácter; 10: curso de la carrera y nota objetivo; 11: créditos por curso, plan de matrícula y requisitos). Sube aunque la base de datos no cambie: así una app anterior
+  // y aspecto; 9: etiquetas de temas, historial de notas y créditos por carácter; 10: curso de la carrera y nota objetivo; 11: créditos por curso, plan de matrícula y requisitos; 12: medias puestas a mano; 13: convocatorias y material del curso pasado). Sube aunque la base de datos no cambie: así una app anterior
   // rechaza la copia en vez de importarla perdiendo los campos nuevos.
-  const SCHEMA = 11;
+  const SCHEMA = 13;
   const MAX_COMPONENTS = 20;              // bloques del sistema de evaluación de una asignatura
   const MAX_MEMBERS = 12;                 // integrantes de un trabajo en grupo
   const MAX_MISTAKES = 100;               // errores apuntados por tema
@@ -35,6 +35,9 @@ UOS.store = (function () {
   let saving = true;                      // false: IndexedDB no disponible (modo sin guardado)
   let loadError = null;
   let pending = 0;
+  // Varias pestañas a la vez (ver «Otras pestañas»): última marca de escritura que conoce esta.
+  let known = null;
+  let writes = 0;
 
   function emptyState() {
     return {
@@ -47,14 +50,14 @@ UOS.store = (function () {
 
   function defaultSettings() {
     return {
-      name: '', academicYear: '', degreeName: '', degreeCredits: null, creditsByType: {}, creditsPerLevel: null, enrolPlan: [], enrolPlanNames: {}, enrolPlanActive: 'A', requirements: [], theme: 'auto', backupEveryDays: 14, lastBackupAt: 0, pinnedFolds: [],
+      name: '', academicYear: '', degreeName: '', degreeCredits: null, maxCalls: null, creditsByType: {}, creditsPerLevel: null, enrolPlan: [], enrolPlanNames: {}, enrolPlanActive: 'A', requirements: [], theme: 'auto', backupEveryDays: 14, lastBackupAt: 0, pinnedFolds: [],
       studyDays: null, topicMinutes: null, seenVersion: '', targetAverage: null,
       pomodoro: { on: false, work: 25, rest: 5, longRest: 15 },
       // Aspecto de este dispositivo: color principal, letra y densidad; barra del móvil; tarjetas del inicio.
       look: { accent: 'indigo', text: 'normal', density: 'comfy' },
       tabbar: U.TABBAR_DEFAULT.slice(),
       dash: { order: [], hidden: [] },
-      scope: { semester: '', level: '' }, scopeMode: 'shared', scopes: {}
+      scope: { semester: '', level: '' }, scopeMode: 'shared', scopes: {}, tableCols: {}
     };
   }
 
@@ -107,6 +110,8 @@ UOS.store = (function () {
         weight: numOrNull(c.weight, 0, 100),
         minGrade: numOrNull(c.minGrade, 0, 10),
         grade: numOrNull(c.grade, 0, 10),
+        fixed: !!c.fixed && numOrNull(c.grade, 0, 10) != null,   // media a mano: manda sobre la de sus evaluaciones
+        kept: !!c.kept && numOrNull(c.grade, 0, 10) != null,     // y te la guardan de otro curso
         log: cleanGradeLog(c.log)
       });
     });
@@ -159,6 +164,16 @@ UOS.store = (function () {
     return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
   }
 
+  function wholeOrNull(v, min, max) { const n = numOrNull(v, min, max); return n == null ? null : Math.round(n); }
+
+  /** Material del curso pasado: { id de tema, documento o apunte: 'ok' | 'check' | 'old' }. */
+  function cleanReuse(r) {
+    const out = {};
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return out;
+    Object.keys(r).slice(0, 5000).forEach(function (k) { if (idOf(k) && U.byId(U.REUSE, r[k])) out[k] = r[k]; });
+    return out;
+  }
+
   /** Cursos en que la asignatura no se aprobó y se arrastró al siguiente: la nota y lo que había. */
   function cleanAttempts(list) {
     if (!Array.isArray(list)) return [];
@@ -175,13 +190,16 @@ UOS.store = (function () {
         grade: x.noShow ? null : numOrNull(x.grade, 0, 10),
         noShow: !!x.noShow,                       // no presentado
         absences: Math.round(numOrNull(x.absences, 0, MAX_ABSENCES) || 0),
+        calls: wholeOrNull(x.calls, 0, 4),        // convocatorias gastadas ese curso (null = sin indicar)
         blocks: (Array.isArray(x.blocks) ? x.blocks : []).slice(0, MAX_COMPONENTS).map(function (b) {
           return { name: txt(b && b.name, 80).trim() || 'Bloque', grade: numOrNull(b && b.grade, 0, 10) };
         }),
         at: stamp(x.at, now)
       });
     });
-    return out.sort(function (a, b) { return a.at - b.at; });
+    // Del más antiguo al más reciente: por curso y, si falta en alguno, por cuándo se apuntó.
+    return out.sort(function (a, b) { return a.at - b.at; })
+      .sort(function (a, b) { return a.year === b.year ? 0 : a.year < b.year ? -1 : 1; });
   }
 
   function cleanLook(r) {
@@ -245,6 +263,8 @@ UOS.store = (function () {
         attendance: cleanAttendance(r.attendance),
         absences: cleanAbsences(r.absences),
         attempts: cleanAttempts(r.attempts),
+        callsNow: wholeOrNull(r.callsNow, 0, 4),               // convocatorias gastadas este curso
+        reuse: cleanReuse(r.reuse),
         order: order(r.order),
         createdAt: stamp(r.createdAt, now),
         updatedAt: stamp(r.updatedAt, now)
@@ -425,6 +445,7 @@ UOS.store = (function () {
     s.academicYear = txt(r.academicYear, 20).trim();
     s.degreeName = txt(r.degreeName, 120).trim();
     s.degreeCredits = numOrNull(r.degreeCredits, 1, 600);
+    s.maxCalls = wholeOrNull(r.maxCalls, 1, 20);                   // convocatorias por asignatura en tu universidad
     s.creditsPerLevel = numOrNull(r.creditsPerLevel, 1, 120);      // créditos de cada curso de la carrera (60 si no se pone)
     // Plan de matrícula del curso que viene: asignaturas que piensas matricular.
     s.enrolPlan = Array.isArray(r.enrolPlan) ? r.enrolPlan.filter(function (x) { return x && idOf(x.id) && txt(x.name, 160).trim(); }).slice(0, 120).map(function (x) {
@@ -463,6 +484,19 @@ UOS.store = (function () {
     s.scopes = {};
     const scs = r.scopes && typeof r.scopes === 'object' ? r.scopes : {};
     U.SCOPE_SCREENS.forEach(function (k) { if (scs[k]) s.scopes[k] = cleanScope(scs[k]); });
+    // Cómo se ve cada lista (este dispositivo): tarjetas, lista, tabla o mapa.
+    const vs = r.views && typeof r.views === 'object' ? r.views : {};
+    s.views = {
+      subjects: vs.subjects === 'table' ? 'table' : 'cards',
+      assessments: vs.assessments === 'table' ? 'table' : 'list',
+      transcript: ['table', 'map'].indexOf(vs.transcript) > -1 ? vs.transcript : 'list'
+    };
+    // Columnas elegidas en cada tabla (este dispositivo). Sin elegir, las de siempre.
+    const tc = r.tableCols && typeof r.tableCols === 'object' ? r.tableCols : {};
+    s.tableCols = {};
+    ['subjects', 'assessments', 'transcript'].forEach(function (k) {
+      if (Array.isArray(tc[k])) s.tableCols[k] = tc[k].filter(function (x) { return typeof x === 'string' && /^[a-z]{1,20}$/i.test(x); }).slice(0, 30);
+    });
     s.seenVersion = txt(r.seenVersion, 20);
     s.theme = ['auto', 'light', 'dark', 'paper'].indexOf(r.theme) > -1 ? r.theme : 'auto';
     s.backupEveryDays = [0, 7, 14, 30].indexOf(r.backupEveryDays) > -1 ? r.backupEveryDays : 14;
@@ -477,7 +511,7 @@ UOS.store = (function () {
 
   /* Lo que se lleva al combinar. El tema y el aspecto (color, letra, barra del
      móvil, inicio), lo plegado, las fechas de copia y la versión vista son de cada dispositivo. */
-  const SHARED_SETTINGS = ['name', 'academicYear', 'degreeName', 'degreeCredits', 'creditsByType', 'creditsPerLevel', 'enrolPlan', 'enrolPlanNames', 'enrolPlanActive', 'requirements', 'studyDays', 'topicMinutes', 'backupEveryDays', 'targetAverage', 'pomodoro'];
+  const SHARED_SETTINGS = ['name', 'academicYear', 'degreeName', 'degreeCredits', 'maxCalls', 'creditsByType', 'creditsPerLevel', 'enrolPlan', 'enrolPlanNames', 'enrolPlanActive', 'requirements', 'studyDays', 'topicMinutes', 'backupEveryDays', 'targetAverage', 'pomodoro'];
 
   /* ── Registro de borrados ────────────────────────────────── */
 
@@ -572,7 +606,24 @@ UOS.store = (function () {
   function write(stores, fn) {
     if (!saving) return Promise.resolve(true);
     pending++;
-    return D.run(stores, fn).then(function () { return true; }, function (err) {
+    writes++;
+    // Cada escritura deja su marca (meta «rev») en la misma transacción. Si la que había no es
+    // la que conocía esta pestaña, otra ha escrito entre medias: hay que volver a leer.
+    const mine = U.uid(), before = known;
+    let found = null;
+    known = mine;
+    const names = [].concat(stores);
+    return D.run(names.indexOf('meta') < 0 ? names.concat(['meta']) : names, function (s) {
+      const r = s.meta.get('rev');
+      r.onsuccess = function () { found = r.result ? r.result.value : null; };
+      fn(s);
+      s.meta.put({ key: 'rev', value: mine });
+    }).then(function () {
+      if (channel) channel.postMessage(mine);
+      if (found !== before) pull(true);
+      return true;
+    }, function (err) {
+      if (known === mine) known = before;
       console.error('Error al guardar', err);
       emit('write-error', { error: err });
       return false;
@@ -605,23 +656,8 @@ UOS.store = (function () {
       return { ok: false, error: err };
     }
 
-    const reads = COLS.map(function (c) { return D.getAll(c); });
-    reads.push(D.getAll('meta'), D.getAllKeys('files'));
-    const res = await Promise.all(reads);
-
-    COLS.forEach(function (c, i) {
-      state[c].clear();
-      res[i].forEach(function (raw) {
-        const r = CLEAN[c](raw);
-        if (r) state[c].set(r.id, r);
-      });
-    });
-    const meta = res[COLS.length] || [];
-    const metaOf = function (key) { const m = meta.find(function (x) { return x && x.key === key; }); return m ? m.value : null; };
-    state.settings = cleanSettings(metaOf('settings'));
-    state.timer = cleanTimer(metaOf('timer'));
-    state.deleted = cleanDeleted(metaOf('deleted'));
-    state.fileIds = new Set(res[COLS.length + 1] || []);
+    fill(await D.snapshot(COLS.concat(['meta']), 'files'));
+    listenTabs();
 
     const fixes = repair(state);
     if (fixes.removed.length || fixes.changed.length) {
@@ -633,6 +669,72 @@ UOS.store = (function () {
     if (fixes.timerFixed) persistTimer(true);
     return { ok: true };
   }
+
+  /** Pone en memoria, saneado, lo leído de la base de datos. */
+  function fill(snap) {
+    COLS.forEach(function (c) {
+      state[c].clear();
+      snap[c].forEach(function (raw) {
+        const r = CLEAN[c](raw);
+        if (r) state[c].set(r.id, r);
+      });
+    });
+    const metaOf = function (key) { const m = snap.meta.find(function (x) { return x && x.key === key; }); return m ? m.value : null; };
+    state.settings = cleanSettings(metaOf('settings'));
+    state.timer = cleanTimer(metaOf('timer'));
+    state.deleted = cleanDeleted(metaOf('deleted'));
+    state.fileIds = new Set(snap.files);
+    known = metaOf('rev');
+  }
+
+  /* ── Otras pestañas ──────────────────────────────────────────
+     Cada pestaña (o la app instalada y el navegador) tiene su copia en memoria. Al
+     guardar, avisa a las demás y ellas vuelven a leer la base: así ninguna guarda
+     encima con datos viejos. Si el aviso no llega (doble clic en el archivo, pestaña
+     dormida), al volver a ella se compara la marca «rev». */
+
+  let channel = null;
+  let pulling = false, again = false;
+
+  function listenTabs() {
+    if (channel || typeof BroadcastChannel !== 'function') return;
+    try {
+      channel = new BroadcastChannel('universityOS');
+      channel.onmessage = function () { pull(true); };
+    } catch (e) { channel = null; }
+  }
+
+  /** Vuelve a leer la base y emite 'remote'. Sin force, solo si la marca ha cambiado. */
+  async function pull(force) {
+    if (!saving || !D.isOpen()) return false;
+    if (pulling) { again = again || !!force; return false; }
+    pulling = true;
+    let done = false;
+    try {
+      if (!force) {
+        const r = await D.get('meta', 'rev');
+        if (!again && (r ? r.value : null) === known) return false;
+      }
+      do {
+        again = false;
+        const n = writes;
+        const snap = await D.snapshot(COLS.concat(['meta']), 'files');
+        if (n !== writes) { again = true; continue; }   // se ha guardado algo aquí mientras se leía
+        fill(snap);
+        repair(state);                                  // solo en memoria: la otra pestaña puede estar a medias
+        done = true;
+      } while (again);
+    } catch (err) {
+      console.warn('No se han podido leer los cambios de otra pestaña', err);
+    } finally {
+      pulling = false;
+    }
+    if (done) emit('remote');
+    if (again) { again = false; pull(true); }
+    return done;
+  }
+  /** Al volver a esta pestaña: ¿ha cambiado algo mientras tanto? */
+  function checkTabs() { return pull(false); }
 
   /* ── Lectura ─────────────────────────────────────────────── */
 
@@ -729,7 +831,8 @@ UOS.store = (function () {
     const now = Date.now();
     const blocks = Array.isArray(o.blocks) ? o.blocks : [];
     const next = Object.assign({}, s, {
-      attempts: s.attempts.concat([{ id: U.uid(), year: o.year, grade: o.grade, noShow: !!o.noShow, absences: s.absences.length, blocks: blocks, at: now }]),
+      attempts: s.attempts.concat([{ id: U.uid(), year: o.year, grade: o.grade, noShow: !!o.noShow, absences: s.absences.length, calls: o.calls, blocks: blocks, at: now }]),
+      callsNow: null,                             // las de este curso quedan en el intento
       updatedAt: now
     });
     const before = { subject: s, assessments: [] };
@@ -737,7 +840,8 @@ UOS.store = (function () {
       const keep = new Set(o.keep || []);
       next.evaluation = s.evaluation.map(function (c) {
         const b = blocks.find(function (x) { return x.id === c.id; });
-        return Object.assign({}, c, { grade: keep.has(c.id) && b && b.grade != null ? b.grade : null });
+        const kept = keep.has(c.id) && b && b.grade != null;
+        return Object.assign({}, c, { grade: kept ? b.grade : null, fixed: !!kept, kept: !!kept });
       });
       next.absences = [];
       bySubject('assessments', sid).forEach(function (a) {
@@ -1571,6 +1675,59 @@ UOS.store = (function () {
     return write('files', function (s) { safe.forEach(function (id) { s.files.delete(id); }); });
   }
 
+  /**
+   * Diagnóstico: lee lo que hay guardado de verdad en IndexedDB y lo compara con lo que
+   * tiene la app en memoria. Solo lee: no cambia ni borra nada.
+   */
+  async function diagnose() {
+    const out = { rows: [], problems: [], bytes: 0 };
+    const problem = function (level, text) { out.problems.push({ level: level, text: text }); };
+    if (!saving) { problem('error', 'Este navegador no deja guardar datos: lo que hagas se pierde al cerrar.'); return out; }
+    const sizeOf = function (x) { return new Blob([JSON.stringify(x)]).size; };
+    const raw = {};
+    for (const c of COLS) {
+      raw[c] = await D.getAll(c);
+      const bytes = raw[c].length ? sizeOf(raw[c]) : 0;
+      out.bytes += bytes;
+      const bad = raw[c].filter(function (r) { return !CLEAN[c](r); }).length;
+      out.rows.push({ col: c, n: raw[c].length, bytes: bytes, bad: bad });
+      if (bad) problem('error', bad + ' en «' + c + '» no se ' + (bad === 1 ? 'puede' : 'pueden') + ' leer (falta algún dato imprescindible) y la app no ' + (bad === 1 ? 'lo' : 'los') + ' enseña.');
+      else if (raw[c].length !== state[c].size) problem('error', 'En «' + c + '» hay ' + raw[c].length + ' guardados y ' + state[c].size + ' a la vista. Cierra la app del todo, ábrela y repite el diagnóstico.');
+    }
+    const ids = {};
+    COLS.forEach(function (c) { ids[c] = new Set(raw[c].map(function (r) { return r && r.id; })); });
+    // Referencias a algo que ya no existe.
+    CHILD_COLS.forEach(function (c) {
+      const lost = raw[c].filter(function (r) { return CLEAN[c](r) && !ids.subjects.has(r.subjectId); }).length;
+      if (lost) problem('error', lost + ' en «' + c + '» ' + (lost === 1 ? 'apunta' : 'apuntan') + ' a una asignatura que ya no existe.');
+      const unit = raw[c].filter(function (r) { return CLEAN[c](r) && r.unitId && !ids.units.has(r.unitId); }).length;
+      if (unit) problem('warn', unit + ' en «' + c + '» ' + (unit === 1 ? 'apunta' : 'apuntan') + ' a un tema que ya no existe.');
+    });
+    // Contenido de los documentos.
+    const keys = new Set(await D.getAllKeys('files'));
+    let fileBytes = 0, broken = 0;
+    for (const k of keys) {
+      const f = await D.get('files', k);
+      if (f && f.blob && f.blob.size) fileBytes += f.blob.size; else broken++;
+    }
+    out.rows.push({ col: 'files', n: keys.size, bytes: fileBytes, bad: broken });
+    out.bytes += fileBytes;
+    const missing = raw.documents.filter(function (d) { return d && !keys.has(d.fileId); }).length;
+    if (broken) problem('error', broken + (broken === 1 ? ' archivo guardado está vacío o dañado' : ' archivos guardados están vacíos o dañados') + ': vuelve a subirlo desde su documento.');
+    if (missing) problem('warn', missing + (missing === 1 ? ' documento está' : ' documentos están') + ' en la lista sin su archivo en este dispositivo.');
+    const used = new Set(raw.documents.map(function (d) { return d && d.fileId; }));
+    const orphans = Array.from(keys).filter(function (k) { return !used.has(k); }).length;
+    if (orphans) problem('info', orphans + (orphans === 1 ? ' archivo ocupa' : ' archivos ocupan') + ' espacio sin pertenecer a ningún documento: puedes borrarlo con «Buscar archivos sin usar».');
+    // La copia de seguridad tiene que poder leerse entera.
+    try {
+      const back = parseBackup(JSON.stringify(exportData()));
+      const diff = COLS.filter(function (c) { return back.counts[c] !== state[c].size; });
+      if (diff.length) problem('error', 'Una copia hecha ahora no recuperaría todo (' + diff.join(', ') + ').');
+      out.backupOk = !diff.length;
+    } catch (err) { out.backupOk = false; problem('error', 'Ahora mismo no se puede hacer una copia que se pueda leer: ' + err.message); }
+    return out;
+  }
+
   function counts() {
     const c = {};
     COLS.forEach(function (k) { c[k] = state[k].size; });
@@ -1580,7 +1737,7 @@ UOS.store = (function () {
   }
 
   return {
-    load, subscribe,
+    load, subscribe, checkTabs,
     canSave: function () { return saving; },
     loadError: function () { return loadError; },
     pendingWrites: function () { return pending; },
@@ -1609,7 +1766,7 @@ UOS.store = (function () {
     setAttendance, saveAbsence, deleteAbsence, carrySubject,
     restore, restoreMany, updateSettings,
     // copias y mantenimiento
-    exportData, parseBackup, importData, planMerge, mergeData, putFiles, wipeAll, orphanFiles, purgeFiles,
+    exportData, parseBackup, importData, planMerge, mergeData, putFiles, wipeAll, orphanFiles, purgeFiles, diagnose,
     // texto de los documentos (caché para buscar)
     loadTexts, textOf, saveText, pruneTexts
   };

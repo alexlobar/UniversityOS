@@ -122,7 +122,7 @@ UOS.ui = (function () {
     const layer = el('div', { class: 'modal-layer' });
     const box = el('div', { class: 'modal modal--' + size + (o.className ? ' ' + o.className : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId });
     const body = el('div', { class: 'modal__body' });
-    const api = { layer: layer, box: box, body: body, close: close, refresh: refresh, closing: false };
+    const api = { layer: layer, box: box, body: body, close: close, refresh: refresh, live: !!o.live, closing: false };
 
     const head = el('div', { class: 'modal__head' }, [
       el('div', { class: 'modal__titles' }, [
@@ -206,6 +206,14 @@ UOS.ui = (function () {
     document.body.classList.toggle('has-modal', stack.length > 0);
   }
 
+  /** Aviso fijo dentro de las fichas abiertas para editar (una vez en cada una). */
+  function noticeForms(text) {
+    stack.forEach(function (m) {
+      if (m.live || m.noticed || !m.box.querySelector('.modal__foot [data-primary]') || !m.body.querySelector('input, textarea, select')) return;
+      m.noticed = true;
+      m.box.insertBefore(el('div', { class: 'banner banner--warning modal__notice', role: 'alert' }, [I.get('alert', 16), el('span', { text: text })]), m.body);
+    });
+  }
   function refreshModals() { stack.forEach(function (m) { m.refresh(); }); }
   /** Al cambiar de pantalla (un enlace dentro de un modal, atrás…) se cierran los modales. */
   function closeAll() { stack.slice().reverse().forEach(function (m) { m.close(true); }); }
@@ -536,8 +544,26 @@ UOS.ui = (function () {
 
   function link(href, children, cls) { return el('a', { href: href, class: cls || null }, children); }
 
+  /**
+   * Cabecera de pantalla. actions: botones siempre a la vista (el principal, el último).
+   * more: acciones secundarias [{ label, icon, onClick, title }], que van en el menú «Más»
+   * (si solo hay una, en pantallas anchas sale como botón).
+   */
   function pageHead(o) {
-    return el('header', { class: 'page-head' + (o.color ? ' page-head--colored' : ''), style: o.color ? { '--c': o.color } : null }, [
+    const acts = (o.actions || []).filter(Boolean);
+    const more = (o.more || []).filter(Boolean);
+    const moreNodes = [];
+    if (more.length) {
+      const b = button('Más', { icon: 'more', title: 'Más acciones', focusKey: 'head-more', className: 'page-head__more' + (more.length === 1 ? ' only-narrow' : ''),
+        onClick: function (ev) { menu(ev.currentTarget, more); } });
+      b.setAttribute('aria-haspopup', 'menu');
+      if (more.length === 1) moreNodes.push(button(more[0].label, { icon: more[0].icon, title: more[0].title, onClick: more[0].onClick, className: 'hide-narrow' }));
+      moreNodes.push(b);
+    }
+    const all = moreNodes.concat(acts);
+    // Con pocos botones, título y acciones caben en la misma fila también en el móvil.
+    const slim = !o.back && acts.length + (more.length ? 1 : 0) <= 2;
+    return el('header', { class: 'page-head' + (o.color ? ' page-head--colored' : '') + (slim ? ' page-head--slim' : ''), style: o.color ? { '--c': o.color } : null }, [
       o.back ? el('a', { class: 'page-head__back', href: o.back.href }, [I.get('chevronLeft', 14), el('span', { text: o.back.label })]) : null,
       el('div', { class: 'page-head__row' }, [
         el('div', { class: 'page-head__titles' }, [
@@ -545,7 +571,7 @@ UOS.ui = (function () {
           el('h1', { class: 'page-head__title', text: o.title }),
           o.subtitle ? (typeof o.subtitle === 'string' ? el('p', { class: 'page-head__sub', text: o.subtitle }) : el('div', { class: 'page-head__sub' }, o.subtitle)) : null
         ]),
-        o.actions && o.actions.length ? el('div', { class: 'page-head__actions' }, o.actions) : null
+        all.length ? el('div', { class: 'page-head__actions' }, all) : null
       ])
     ]);
   }
@@ -573,6 +599,125 @@ UOS.ui = (function () {
   function badge(text, tone) { return el('span', { class: 'badge badge--' + (tone || 'neutral'), text: text }); }
 
   function dot(hex) { return el('span', { class: 'dot', style: { '--c': hex } }); }
+
+  /* Datos de una asignatura (matriculada o del expediente): las mismas pastillas en
+     toda la app y siempre en el mismo orden: créditos, curso, periodo y código. */
+  const SEM_SHORT = { '1C': '1.er cuatr.', '2C': '2.º cuatr.', anual: 'Anual' };
+
+  function pill(kind, icon, text, title, extra) {
+    return el('span', Object.assign({ class: 'rfact rfact--' + kind, title: title || null }, extra || {}),
+      [icon ? I.get(icon, 13) : el('i', { class: 'rfact__dot' }), el('span', { text: text })]);
+  }
+
+  /** x: { credits, level, semester, code }. o.missing: enseña también lo que falta (en gris). o.only: qué datos. */
+  function facts(x, o) {
+    o = o || {};
+    const want = function (k) { return !o.only || o.only.indexOf(k) > -1; };
+    const list = [
+      !want('credits') ? null : x.credits != null ? pill('ects', 'flag', U.fmtNum(x.credits, 1) + ' ECTS', 'Créditos')
+        : o.missing ? pill('ects is-missing', 'flag', 'Sin créditos', 'Créditos sin indicar') : null,
+      !want('level') ? null : x.level ? pill('level', null, U.nameOf(U.LEVELS, x.level), 'Curso de la carrera', { 'data-level': x.level })
+        : o.missing ? pill('level is-missing', null, 'Sin curso', 'Curso de la carrera sin indicar', { 'data-level': '0' }) : null,
+      want('semester') && x.semester ? pill('sem', 'calendar', SEM_SHORT[x.semester] || U.nameOf(U.SEMESTERS, x.semester), U.nameOf(U.SEMESTERS, x.semester)) : null,
+      want('code') && x.code ? el('span', { class: 'rfact rfact--code', title: 'Código', text: x.code }) : null
+    ].filter(Boolean);
+    return list.length ? el('span', { class: 'rfacts' }, list) : null;
+  }
+
+  /** Curso con su color, para las tablas. */
+  function levelCell(level) {
+    return level ? el('span', { class: 'rtable__lv', 'data-level': level }, [el('i'), el('span', { text: U.nameOf(U.LEVELS, level).replace(' curso', '') })])
+      : el('span', { class: 'muted', text: '—' });
+  }
+
+  /** Banda de una nota sobre 10: suspenso, aprobado, notable, sobresaliente o matrícula. */
+  function gradeBand(n, honors) {
+    const x = Math.round(n * 100) / 100;
+    return honors ? 'mh' : x >= 9 ? 'sb' : x >= 7 ? 'nt' : x >= 5 ? 'ap' : 'ss';
+  }
+
+  /** Nota en recuadro grande, con su calificación en palabras. */
+  function gradePill(n, honors) {
+    return el('span', { class: 'gpill gpill--' + gradeBand(n, honors), title: 'Nota sobre 10' }, [
+      el('strong', { class: 'gpill__num', text: U.fmtNum(n, 2) }),
+      el('small', { class: 'gpill__label', text: honors ? 'Matrícula de honor' : UOS.calc.gradeLabel(n) })]);
+  }
+
+  /** Nota en pastilla. n: sobre 10 (decide el color). o: { honors, text, title } */
+  function gradeTag(n, o) {
+    o = o || {};
+    return el('span', { class: 'gtag gtag--' + gradeBand(n, o.honors), title: o.title || (o.honors ? 'Matrícula de honor' : UOS.calc.gradeLabel(n)),
+      text: (o.text || U.fmtNum(n, 2)) + (o.honors ? ' ★' : '') });
+  }
+
+  /**
+   * Cifra: etiqueta pequeña, número grande y debajo una mini-barra (bar: 0..1) o una
+   * comparación (delta: { dir: 1|0|-1, text }). Solo con datos registrados.
+   */
+  function stat(o) {
+    return el(o.href ? 'a' : 'div', { class: 'stat' + (o.tone ? ' stat--' + o.tone : ''), href: o.href || null }, [
+      el('div', { class: 'stat__top' }, [el('span', { class: 'stat__label', text: o.label }), o.icon ? el('span', { class: 'stat__icon' }, I.get(o.icon, 15)) : null]),
+      el('div', { class: 'stat__value' }, [el('span', { text: String(o.value) }), o.unit ? el('small', { class: 'stat__unit', text: o.unit }) : null]),
+      o.bar != null ? el('div', { class: 'stat__bar', 'aria-hidden': 'true' }, el('span', { style: { width: Math.round(Math.max(0, Math.min(1, o.bar)) * 1000) / 10 + '%' } })) : null,
+      o.delta ? el('div', { class: 'stat__delta stat__delta--' + (o.delta.dir > 0 ? 'up' : o.delta.dir < 0 ? 'down' : 'same') }, [
+        el('span', { 'aria-hidden': 'true', text: o.delta.dir > 0 ? '▲' : o.delta.dir < 0 ? '▼' : '=' }), el('span', { text: o.delta.text })]) : null,
+      o.sub ? el('div', { class: 'stat__sub', text: o.sub }) : null
+    ]);
+  }
+
+  /** Pestañas en línea para elegir una vista o un filtro. list: [[id, nombre, recuento?]] */
+  function segTabs(o) {
+    return el('div', { class: 'seg seg--tabs', role: 'tablist', 'aria-label': o.label }, o.list.map(function (x) {
+      const on = o.value === x[0];
+      return el('button', { type: 'button', role: 'tab', class: 'seg__btn' + (on ? ' is-on' : ''), 'aria-selected': String(on), 'data-focus-key': o.key + '-' + x[0],
+        on: { click: function () { o.onPick(x[0]); } } }, [x[1], x[2] != null ? el('span', { class: 'seg__count', text: String(x[2]) }) : null]);
+    }));
+  }
+
+  /**
+   * Tabla ordenable (Asignaturas, Evaluaciones y Expediente). o: { key, rows, sort: { key, dir }, onSort(sort),
+   * cols: [{ key, label, num, desc, val(r), cell(r), cls }], onOpen(r), name(r), foot: { columna: contenido }, color(r) }
+   * y, para feature.tables: order (ids: orden fijo), plain (la fila no se abre), lead(r) (casilla delante), picked(r), verb.
+   */
+  const sortCol = function (o) { return o.cols.find(function (c) { return c.key === o.sort.key; }) || o.cols[0]; };
+  function sortRows(o) {
+    if (o.order) {
+      const at = function (r) { const i = o.order.indexOf(r.id); return i < 0 ? 1e6 : i; };
+      return o.rows.slice().sort(function (a, b) { return at(a) - at(b); });
+    }
+    const col = sortCol(o);
+    return o.rows.slice().sort(function (a, b) {
+      const x = col.val(a), y = col.val(b);
+      if (x === y) return U.norm(o.name(a)).localeCompare(U.norm(o.name(b)));
+      return (x < y ? -1 : 1) * o.sort.dir;
+    });
+  }
+  function sortTable(o) {
+    const col = sortCol(o);
+    const list = sortRows(o);
+    const head = el('tr', null, [o.lead ? el('th', { class: 'rtable__pick' }, el('span', { class: 'sr-only', text: 'Marcar' })) : null, o.cols.map(function (c) {
+      const on = c.key === col.key;
+      if (o.plain) return el('th', { scope: 'col', class: c.num ? 'num' : null, text: c.label });
+      return el('th', { scope: 'col', class: c.num ? 'num' : null, 'aria-sort': on ? (o.sort.dir > 0 ? 'ascending' : 'descending') : 'none' },
+        el('button', { type: 'button', class: 'th-sort' + (on ? ' is-on' : ''), 'data-focus-key': o.key + '-s-' + c.key, title: 'Ordenar por ' + c.label.toLowerCase(),
+          on: { click: function () { o.onSort(on ? { key: c.key, dir: -o.sort.dir } : { key: c.key, dir: c.desc || c.num ? -1 : 1 }); } } },
+          [c.label, el('span', { class: 'th-sort__arrow', 'aria-hidden': 'true', text: on ? (o.sort.dir > 0 ? '▲' : '▼') : '' })]));
+    })]);
+    const body = list.map(function (r) {
+      const cells = o.cols.map(function (c) { return el('td', { class: [c.num ? 'num' : '', c.cls || ''].filter(Boolean).join(' ') || null }, c.cell(r)); });
+      if (o.plain) return el('tr', null, cells);
+      const tr = el('tr', { class: 'rtable__row' + (o.picked && o.picked(r) ? ' is-picked' : ''), tabindex: '0', 'data-focus-key': o.key + '-' + r.id, title: (o.verb || 'Abrir') + ' ' + o.name(r), style: o.color ? { '--c': o.color(r) } : null },
+        [o.lead ? el('td', { class: 'rtable__pick' }, o.lead(r)) : null, cells]);
+      tr.addEventListener('click', function () { o.onOpen(r); });
+      tr.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target === tr) o.onOpen(r); });
+      return tr;
+    });
+    const foot = o.foot ? el('tr', null, [o.lead ? el('td') : null, o.cols.map(function (c, i) {
+      return el(i ? 'td' : 'th', { scope: i ? null : 'row', class: c.num ? 'num' : null }, o.foot[c.key] != null ? o.foot[c.key] : null);
+    })]) : null;
+    return el('section', { class: 'card card--flush' }, el('div', { class: 'table-wrap' }, el('table', { class: 'table rtable' }, [
+      el('thead', null, head), el('tbody', null, body), foot ? el('tfoot', null, foot) : null])));
+  }
 
   function subjectChip(s, asLink) {
     if (!s) return null;
@@ -675,8 +820,9 @@ UOS.ui = (function () {
 
   return {
     init, applyTheme, applyLook, resolvedTheme, onSystemTheme,
-    toast, swap, modal, confirm, refreshModals, closeAll, topModal, menu, closeMenu,
+    toast, swap, modal, confirm, refreshModals, noticeForms, closeAll, topModal, menu, closeMenu,
     form, button, iconButton, link, pageHead, card, empty, badge, dot, subjectChip,
+    pill, facts, levelCell, gradePill, gradeTag, stat, segTabs, sortTable, sortRows, SEM_SHORT,
     progressBar, ring, statusButton, fileIcon, dateBlock,
     pickFiles, downloadBlob
   };
